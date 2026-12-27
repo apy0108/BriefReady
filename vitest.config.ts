@@ -10,7 +10,11 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
-    include: ['apps/api/test/**/*.test.ts', 'apps/web/src/**/*.test.ts', 'tests/**/*.test.ts'],
+    include: [
+      'apps/api/test/**/*.test.ts',
+      'apps/web/src/**/*.test.{ts,tsx}',
+      'tests/**/*.test.ts',
+    ],
     clearMocks: true,
   },
 });

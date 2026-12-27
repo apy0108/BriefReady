@@ -2,7 +2,7 @@
 
 AI-powered project requirement analysis and brief generation platform. Transforms unstructured client requests into structured, evidence-backed, and editable project briefs.
 
-> **Current Status:** Phase 1 complete (monorepo setup, shared packages, Hono/Cloudflare Workers API shell, React/Vite/Tailwind/shadcn/ui frontend shell, and automated baseline tests). Gemini API integration and the dynamic intelligence engine are **not** implemented yet.
+> **Current Status:** Phase 2 complete (interactive frontend UI/UX with Demo / Mock Analysis mode, design tokens, 3 distinct project fixtures, editable Brief/Deliverables/Questions/Definition of Done, and preserved Phase 1 Hono/Cloudflare Workers API). Live Google Gemini API integration and dynamic backend intelligence start in Phase 3+.
 
 ---
 
@@ -22,7 +22,16 @@ AI-powered project requirement analysis and brief generation platform. Transform
 briefready/
 ├── apps/
 │   ├── web/            # React + TypeScript + Vite + Tailwind CSS + shadcn/ui (Cloudflare Pages)
-│   └── api/            # Hono + TypeScript (Cloudflare Workers)
+│   │   └── src/
+│   │       ├── components/   # common, layout, analysis, requirements, brief, deliverables, questions, dod, ui
+│   │       ├── pages/        # AnalyzePage, AnalysisPage, BriefPage, DeliverablesPage, QuestionsPage, DefinitionOfDonePage
+│   │       ├── mocks/        # E-commerce, Portfolio, and AI Agricultural App fixtures + exact offset helper
+│   │       ├── services/     # api-client.ts (Phase 1 health), analysis-service.ts, mock-analysis-service.ts
+│   │       ├── hooks/        # useBackendHealth, useClipboard, useWorkspace
+│   │       ├── lib/          # utils, validation, formatters
+│   │       ├── types/        # api.ts, domain.ts
+│   │       └── styles/       # Centralized Tailwind v4 & CSS variable design tokens
+│   └── api/            # Hono + TypeScript (Cloudflare Workers — unchanged from Phase 1)
 ├── packages/
 │   ├── shared-types/   # Common API TypeScript types
 │   ├── schemas/        # Shared Zod validation schemas
@@ -36,10 +45,14 @@ briefready/
 
 ---
 
-## Prerequisites
+## Implemented Screens (Phase 2)
 
-- **Node.js** `>= 20`
-- **pnpm** `>= 9`
+1. **Analyze Request** — Multiline request input, validation, character counter, clear button, sample loaders, **Essential / Deep** mode selector, and loading/error states.
+2. **Project Analysis** — Dynamic project overview, requirement summary strip, key insights, verbatim Original Client Request with inline **Confirmed** (green) and **Unclear** (amber) highlights, filterable/expandable requirement cards.
+3. **Project Brief** — 11 editable sections distinguishing confirmed items, suggested criteria, and `"To be confirmed"` fields, with local session save, reset draft, section copy, and full brief copy.
+4. **Deliverables Checklist** — Completion progress bar, toggle complete/pending, edit, add/remove manual deliverables, and Markdown copy.
+5. **Client Questions** — Priority-grouped (**High / Medium / Low**) editable questions with rationale, add/delete, individual copy, and copy-all.
+6. **Definition of Done** — Editable acceptance criteria with verification method, status labels (`Confirmed by request`, `Suggested criterion`, `To be confirmed`), checklist toggles, and copy.
 
 ---
 
@@ -51,20 +64,10 @@ briefready/
    pnpm install
    ```
 
-2. **Configure local environment files:**
+2. **Configure local environment files (optional for Phase 1–2):**
 
-   - Frontend (`apps/web/.env`):
-     Copy `apps/web/.env.example` to `apps/web/.env`:
-     ```env
-     VITE_API_BASE_URL=http://localhost:8787
-     ```
-   - Backend (`apps/api/.dev.vars`):
-     Copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars`:
-     ```env
-     GEMINI_API_KEY=
-     ALLOWED_ORIGINS=http://localhost:5173
-     ```
-     _(Never commit `.env` or `.dev.vars`. `GEMINI_API_KEY` is reserved for Phase 3+ and unused in Phase 1.)_
+   - Frontend (`apps/web/.env`): Copy `apps/web/.env.example` → `apps/web/.env` (`VITE_API_BASE_URL=http://localhost:8787`)
+   - Backend (`apps/api/.dev.vars`): Copy `apps/api/.dev.vars.example` → `apps/api/.dev.vars` (`GEMINI_API_KEY=` reserved for Phase 3+)
 
 3. **Start frontend and backend together:**
 
@@ -75,10 +78,6 @@ briefready/
    - **Frontend (Vite):** `http://localhost:5173`
    - **Backend (Wrangler):** `http://localhost:8787`
    - **Health Check:** `http://localhost:8787/api/health`
-
-4. **Verify connectivity:**
-
-   Open `http://localhost:5173`. The **API Status** badge in the top header should report **Connected**.
 
 ---
 
@@ -94,21 +93,12 @@ briefready/
 | `pnpm lint`         | Runs ESLint across the repository                                         |
 | `pnpm format`       | Formats files with Prettier                                               |
 | `pnpm format:check` | Checks formatting without modifying files                                 |
-| `pnpm test`         | Runs Vitest unit and integration tests                                    |
+| `pnpm test`         | Runs Vitest unit, schema, API, and React UI tests                         |
 
 ---
 
-## Current API Endpoints (Phase 1)
+## Security & Demo Mode Notes
 
-| Method | Path          | Purpose                                                                        |
-| ------ | ------------- | ------------------------------------------------------------------------------ |
-| `GET`  | `/api`        | Basic API metadata response                                                    |
-| `GET`  | `/api/health` | Health check returning `{ success: true, message, data: { status, service } }` |
-
----
-
-## Security Notes
-
-- Keep all secrets exclusively on the backend (`apps/api/.dev.vars` locally, Cloudflare Worker secrets in production).
-- Never place API keys in `VITE_*` variables or frontend code.
-- Request logging records only method, path, status, duration, and `X-Request-Id`—never headers, bodies, or secrets.
+- **Demo Mode:** Phase 2 uses a mock analysis service (`apps/web/src/services/mock-analysis-service.ts`). No live AI calls or database writes occur yet.
+- **No fabricated highlights:** Custom text entered outside the 3 curated fixtures is preserved verbatim without fake evidence highlights.
+- **Secret isolation:** Keep all secrets exclusively on the backend (`apps/api/.dev.vars` locally, Cloudflare Worker secrets in production). Never expose API keys in `VITE_*` variables.
