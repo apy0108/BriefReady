@@ -1,0 +1,8 @@
+# Backend secrets & local development variables (Cloudflare Workers)
+# Copy this file to .dev.vars for local development. Never commit .dev.vars.
+
+# Reserved for Phase 3+ Google Gemini API integration (unused in Phase 1)
+GEMINI_API_KEY=
+
+# Comma-separated list of allowed CORS origins
+ALLOWED_ORIGINS=http://localhost:5173
