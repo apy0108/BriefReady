@@ -1,5 +1,7 @@
-export const MIN_REQUEST_LENGTH = 20;
-export const MAX_REQUEST_LENGTH = 15000;
+import { PROJECT_REQUEST_MAX_LENGTH, PROJECT_REQUEST_MIN_LENGTH } from '@briefready/schemas';
+
+export const MIN_REQUEST_LENGTH = PROJECT_REQUEST_MIN_LENGTH;
+export const MAX_REQUEST_LENGTH = PROJECT_REQUEST_MAX_LENGTH;
 
 export interface RequestValidationResult {
   valid: boolean;

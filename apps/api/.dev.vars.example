@@ -1,8 +1,16 @@
 # Backend secrets & local development variables (Cloudflare Workers)
 # Copy this file to .dev.vars for local development. Never commit .dev.vars.
 
-# Reserved for Phase 3+ Google Gemini API integration (unused in Phase 1)
+# Required for Phase 3+ live Google Gemini API integration
 GEMINI_API_KEY=
+
+# Optional model override (do not switch without verifying GET /v1beta/models
+# and structured-output support for the target model)
+GEMINI_MODEL=gemini-3.8-flash
+
+# Optional overall deadline in milliseconds across initial attempt + bounded retry
+# (1000–60000, default 20000; frontend client timeout defaults to 28000)
+GEMINI_TIMEOUT_MS=20000
 
 # Comma-separated list of allowed CORS origins
 ALLOWED_ORIGINS=http://localhost:5173

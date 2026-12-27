@@ -347,7 +347,7 @@ export function buildAgriAiMock(mode: AnalysisMode): ProjectAnalysis {
         relatedRequirementId: 'AG-REQ-001',
         verificationMethod: 'Tested on representative target mobile device with sample leaf images',
         status: 'pending',
-        label: 'confirmed',
+        label: 'suggested',
       },
       {
         id: 'AG-DOD-2',

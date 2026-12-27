@@ -319,7 +319,7 @@ export function buildEcommerceMock(mode: AnalysisMode): ProjectAnalysis {
         relatedRequirementId: 'EC-REQ-001',
         verificationMethod: 'Manual QA walkthrough against approved product spreadsheet',
         status: 'pending',
-        label: 'confirmed',
+        label: 'suggested',
       },
       {
         id: 'EC-DOD-2',
@@ -327,7 +327,7 @@ export function buildEcommerceMock(mode: AnalysisMode): ProjectAnalysis {
         relatedRequirementId: 'EC-REQ-003',
         verificationMethod: 'Live staging/production URL sign-off date check',
         status: 'pending',
-        label: 'confirmed',
+        label: 'to_be_confirmed',
       },
       {
         id: 'EC-DOD-3',

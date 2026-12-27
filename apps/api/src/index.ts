@@ -4,9 +4,16 @@ import { corsMiddleware } from './middleware/cors.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { requestLoggerMiddleware } from './middleware/logger.js';
 import { requestIdMiddleware } from './middleware/request-id.js';
+import type { LLMProvider } from './providers/llm/llm-provider.interface.js';
 import { healthRoutes } from './routes/health.route.js';
+import { createProjectUnderstandingRoutes } from './routes/project-understanding.js';
+import { createRequirementDiscoveryRoutes } from './routes/requirement-discovery.js';
 
-export function createApp(): Hono<AppEnv> {
+export interface CreateAppOptions {
+  llmProvider?: LLMProvider;
+}
+
+export function createApp(options: CreateAppOptions = {}): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
   app.use('*', requestIdMiddleware);
@@ -14,6 +21,8 @@ export function createApp(): Hono<AppEnv> {
   app.use('*', corsMiddleware);
 
   app.route('/api', healthRoutes);
+  app.route('/api', createProjectUnderstandingRoutes(options.llmProvider));
+  app.route('/api', createRequirementDiscoveryRoutes(options.llmProvider));
 
   app.notFound(notFoundHandler);
   app.onError(errorHandler);

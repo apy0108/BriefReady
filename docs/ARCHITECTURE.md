@@ -421,3 +421,15 @@ Allowed normalizations for `VERIFIED_NORMALIZED` (mapped back to exact original 
 
 - **Log:** `requestId`, stage IDs, latencies, HTTP status, token counts, retry counts, verification pass/reject counts, error codes.
 - **Never log:** `GEMINI_API_KEY`, full raw client requests, or generated brief content in production logs.
+
+---
+
+## Phase 3 Addendum — Implemented Project Understanding Engine
+
+Implemented in Phase 3 (see [`PHASE_3_IMPLEMENTATION.md`](./PHASE_3_IMPLEMENTATION.md)):
+
+- **API Endpoint:** `POST /api/project-understanding` (implemented using the Phase 1 `{ success, message, data }` envelope convention alongside `GET /api/health` and `GET /api`).
+- **Provider Abstraction:** `LLMProvider` (`apps/api/src/providers/llm/llm-provider.interface.ts`) with isolated `GeminiProvider` (`apps/api/src/providers/llm/gemini.provider.ts`) using direct REST `fetch`, `x-goog-api-key` header, `responseMimeType: "application/json"`, `responseJsonSchema`, `AbortController` timeouts, and bounded retries for transient `429`/`5xx` errors only.
+- **Modular Service:** `apps/api/src/services/project-understanding/` separates input normalization, versioned prompt building (`v1.0.0`), JSON parsing/Zod validation, and deterministic source-quote checking (`findQuoteInText` from `@briefready/shared-utils`).
+- **Shared Contracts:** `packages/shared-types/src/project-understanding.ts` and `packages/schemas/src/project-understanding.ts` define `ProjectUnderstandingRequest`, `ProjectContext`, `ProjectUnderstandingResponse`, `ProjectContextItem`, `ProjectWorkflow`, `ContextualConsideration`, and `ProjectUnknown`.
+- **Frontend Integration:** `AnalyzePage` submits to `POST /api/project-understanding` as the default live flow and displays `ProjectContextPanel` with `Explicit` / `Inferred` / `Unknown` provenance badges and zero fabricated requirement counts. Optional Phase 2 Demo Preview remains available behind a secondary button.

@@ -103,11 +103,11 @@
 
 **Objective:** Establish the isolated LLM abstraction, Gemini adapter with safe retry/validation, and stages `S1` (Input Processing) and `S2` (Project Context Understanding).
 
-- [ ] `P3.1` Implement `LLMProvider` interface (`apps/api/src/llm/types.ts`), `MockLLMProvider` for tests, safe `json-repair.ts`, and bounded `retry.ts` (`429`, `5xx`, timeouts, `Retry-After`).
-- [ ] `P3.2` Implement isolated `GeminiProvider` using verified model from `GEMINI_MODEL` env var and `GEMINI_API_KEY` secret; map Gemini errors to canonical API error codes.
-- [ ] `P3.3` Implement deterministic `S1` Input Processing (bounds check, safe offset-preserving normalization, sentence segmentation, SHA-256 request hash).
-- [ ] `P3.4` Implement `S2` Project Context Understanding prompt (delimiter-hardened against prompt injection) + Zod schema + unit/integration tests.
-- [ ] `P3.5` Add request-level deduplication helper (per approved `OQ-04`) to prevent accidental duplicate API calls.
+- [x] `P3.1` Implement `LLMProvider` interface (`apps/api/src/providers/llm/llm-provider.interface.ts`), mocked provider tests, safe JSON parsing, and bounded retry logic (`429`, `5xx`, timeouts, `Retry-After`).
+- [x] `P3.2` Implement isolated `GeminiProvider` (`apps/api/src/providers/llm/gemini.provider.ts`) using verified model `gemini-3.8-flash` (configurable via `GEMINI_MODEL`) and `GEMINI_API_KEY` secret via `x-goog-api-key` header; map errors to canonical API codes.
+- [x] `P3.3` Implement input normalization, delimiter-hardened versioned prompt (`v1.0.0`), shared Zod schemas, deterministic quote provenance guard (`findQuoteInText`), and `POST /api/project-understanding`.
+- [x] `P3.4` Connect frontend `AnalyzePage` & `ProjectContextPanel` to the live endpoint, correct misleading Phase 2 mock acceptance criteria labels, and add unit/integration/UI tests plus optional live eval script.
+- [ ] `P3.5` **Gate:** Review Phase 3 implementation (`docs/PHASE_3_IMPLEMENTATION.md`) and approve transition to Phase 4.
 
 **Acceptance Criteria:**
 

@@ -2,7 +2,7 @@
 
 AI-powered project requirement analysis and brief generation platform. Transforms unstructured client requests into structured, evidence-backed, and editable project briefs.
 
-> **Current Status:** Phase 2 complete (interactive frontend UI/UX with Demo / Mock Analysis mode, design tokens, 3 distinct project fixtures, editable Brief/Deliverables/Questions/Definition of Done, and preserved Phase 1 Hono/Cloudflare Workers API). Live Google Gemini API integration and dynamic backend intelligence start in Phase 3+.
+> **Current Status:** Phase 3 complete (live Google Gemini API Project Understanding Engine behind `POST /api/project-understanding`, isolated `LLMProvider`/`GeminiProvider`, shared Zod context schemas, deterministic quote-provenance guard, and connected React frontend). Requirement discovery, classification, and live brief generation begin in Phase 4+.
 
 ---
 
@@ -64,10 +64,16 @@ briefready/
    pnpm install
    ```
 
-2. **Configure local environment files (optional for Phase 1–2):**
+2. **Configure local environment files:**
 
    - Frontend (`apps/web/.env`): Copy `apps/web/.env.example` → `apps/web/.env` (`VITE_API_BASE_URL=http://localhost:8787`)
-   - Backend (`apps/api/.dev.vars`): Copy `apps/api/.dev.vars.example` → `apps/api/.dev.vars` (`GEMINI_API_KEY=` reserved for Phase 3+)
+   - Backend (`apps/api/.dev.vars`): Copy `apps/api/.dev.vars.example` → `apps/api/.dev.vars` and set your own Gemini API key:
+     ```env
+     GEMINI_API_KEY=your_actual_key_here
+     GEMINI_MODEL=gemini-3.8-flash
+     ALLOWED_ORIGINS=http://localhost:5173
+     ```
+     _(Never commit `.dev.vars` or expose `GEMINI_API_KEY` in frontend code or `VITE_*` variables.)_
 
 3. **Start frontend and backend together:**
 

@@ -1,8 +1,11 @@
+import type { RequirementDiscoveryData } from '@briefready/shared-types';
 import { ArrowRight, FileSearch } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { KeyInsightsPanel } from '@/components/analysis/KeyInsightsPanel';
 import { OriginalRequestViewer } from '@/components/analysis/OriginalRequestViewer';
+import { ProjectContextPanel } from '@/components/analysis/ProjectContextPanel';
 import { ProjectOverviewCard } from '@/components/analysis/ProjectOverviewCard';
+import { RequirementDiscoveryPanel } from '@/components/analysis/RequirementDiscoveryPanel';
 import {
   type FilterValue,
   RequirementSummaryStrip,
@@ -12,15 +15,29 @@ import { EmptyState } from '@/components/common/EmptyState';
 import { RequirementCard } from '@/components/requirements/RequirementCard';
 import { RequirementFilters } from '@/components/requirements/RequirementFilters';
 import { Button } from '@/components/ui/button';
+import type { LiveContextState } from '@/hooks/useWorkspace';
 import { summarizeRequirements } from '@/lib/formatters';
 import type { ProjectAnalysis, WorkspaceSection } from '@/types/domain';
 
 export interface AnalysisPageProps {
+  liveContext: LiveContextState | null;
+  liveDiscovery: RequirementDiscoveryData | null;
+  isDiscovering: boolean;
+  discoveryError: string | null;
+  onRunDiscovery: () => void;
   analysis: ProjectAnalysis | null;
   onNavigate: (section: WorkspaceSection) => void;
 }
 
-export function AnalysisPage({ analysis, onNavigate }: AnalysisPageProps) {
+export function AnalysisPage({
+  liveContext,
+  liveDiscovery,
+  isDiscovering,
+  discoveryError,
+  onRunDiscovery,
+  analysis,
+  onNavigate,
+}: AnalysisPageProps) {
   const [filter, setFilter] = useState<FilterValue>('ALL');
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [activeRequirementId, setActiveRequirementId] = useState<string | null>(null);
@@ -44,12 +61,31 @@ export function AnalysisPage({ analysis, onNavigate }: AnalysisPageProps) {
     return analysis.requirements.filter((req) => req.status === filter);
   }, [analysis, filter]);
 
+  // Phase 3 live Gemini context view + Phase 4 dynamic requirement discovery
+  if (liveContext) {
+    return (
+      <div className="space-y-8">
+        <ProjectContextPanel
+          originalRequest={liveContext.originalRequest}
+          projectContext={liveContext.data.projectContext}
+          meta={liveContext.data.meta}
+        />
+        <RequirementDiscoveryPanel
+          discovery={liveDiscovery}
+          isDiscovering={isDiscovering}
+          discoveryError={discoveryError}
+          onRunDiscovery={onRunDiscovery}
+        />
+      </div>
+    );
+  }
+
   if (!analysis) {
     return (
       <EmptyState
         icon={<FileSearch className="h-8 w-8" aria-hidden="true" />}
         title="No analysis yet"
-        description="Submit a client project request first to inspect confirmed, unclear, and missing requirements."
+        description="Submit a client project request first to generate live project context via Gemini."
         actionLabel="Go to Analyze Request"
         onAction={() => onNavigate('analyze')}
       />

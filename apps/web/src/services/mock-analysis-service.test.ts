@@ -12,7 +12,7 @@ describe('Request validation', () => {
   it('rejects empty and too-short requests', () => {
     expect(validateProjectRequest('').valid).toBe(false);
     expect(validateProjectRequest('   ').valid).toBe(false);
-    expect(validateProjectRequest('Build an app').valid).toBe(false);
+    expect(validateProjectRequest('Hi app').valid).toBe(false);
   });
 
   it('rejects overly long requests and accepts valid requests', () => {

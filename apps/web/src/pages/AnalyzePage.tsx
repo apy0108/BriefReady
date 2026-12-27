@@ -1,6 +1,5 @@
 import { AlertCircle, Eraser, Loader2 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
-import { DemoBanner } from '@/components/common/DemoBanner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
@@ -18,6 +17,7 @@ export interface AnalyzePageProps {
   analysisError: string | null;
   onClearError: () => void;
   onSubmit: () => void;
+  onPreviewDemo: () => void;
 }
 
 const MODE_OPTIONS: Array<{
@@ -51,6 +51,7 @@ export function AnalyzePage({
   analysisError,
   onClearError,
   onSubmit,
+  onPreviewDemo,
 }: AnalyzePageProps) {
   const [validationError, setValidationError] = useState<string | null>(null);
   const currentLength = rawRequest.length;
@@ -94,7 +95,13 @@ export function AnalyzePage({
         </p>
       </div>
 
-      <DemoBanner />
+      <div className="rounded-md border border-border bg-card px-3.5 py-2.5 text-xs text-muted-foreground">
+        <strong className="font-medium text-foreground">Phase 3 Live AI Context:</strong> Clicking{' '}
+        <strong className="text-foreground">Analyse Request</strong> sends your request to the
+        backend <code className="text-[11px]">POST /api/project-understanding</code> endpoint
+        powered by Google Gemini API. Requirement discovery and brief generation are scheduled for
+        Phases 4–9.
+      </div>
 
       <Card>
         <CardContent className="p-5 sm:p-6">
@@ -232,15 +239,30 @@ export function AnalyzePage({
             </fieldset>
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-              <p className="text-xs text-muted-foreground">
-                No account required. Changes stay in your local browser session.
-              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isAnalyzing}
+                onClick={() => {
+                  const check = validateProjectRequest(rawRequest);
+                  if (!check.valid) {
+                    setValidationError(check.error);
+                    return;
+                  }
+                  setValidationError(null);
+                  onClearError();
+                  onPreviewDemo();
+                }}
+              >
+                Preview Phase 2 Demo
+              </Button>
 
               <Button type="submit" size="lg" disabled={isAnalyzing}>
                 {isAnalyzing ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    <span>Analyzing Request…</span>
+                    <span>Understanding project context…</span>
                   </>
                 ) : (
                   <span>Analyse Request</span>

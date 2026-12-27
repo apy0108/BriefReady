@@ -324,7 +324,7 @@ export function buildPortfolioMock(mode: AnalysisMode): ProjectAnalysis {
         relatedRequirementId: 'PF-REQ-001',
         verificationMethod: 'Cross-device visual review against client asset list',
         status: 'pending',
-        label: 'confirmed',
+        label: 'to_be_confirmed',
       },
       {
         id: 'PF-DOD-2',
@@ -333,7 +333,7 @@ export function buildPortfolioMock(mode: AnalysisMode): ProjectAnalysis {
         relatedRequirementId: 'PF-REQ-002',
         verificationMethod: 'End-to-end test submission confirmed in target inbox',
         status: 'pending',
-        label: 'confirmed',
+        label: 'suggested',
       },
       {
         id: 'PF-DOD-3',

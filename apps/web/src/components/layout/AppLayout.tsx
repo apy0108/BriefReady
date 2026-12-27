@@ -25,6 +25,7 @@ const NAV_ITEMS: NavItem[] = [
 export interface AppLayoutProps {
   activeSection: WorkspaceSection;
   hasAnalysis: boolean;
+  modeBadge: 'live' | 'demo';
   onSelectSection: (section: WorkspaceSection) => void;
   health: HealthCheckResult;
   onRetryHealth: () => void;
@@ -34,6 +35,7 @@ export interface AppLayoutProps {
 export function AppLayout({
   activeSection,
   hasAnalysis,
+  modeBadge,
   onSelectSection,
   health,
   onRetryHealth,
@@ -65,9 +67,15 @@ export function AppLayout({
               </span>
             </button>
 
-            <span className="hidden rounded-sm border border-border bg-surface-subtle px-2 py-0.5 text-[11px] font-medium text-muted-foreground sm:inline">
-              Demo Mode
-            </span>
+            {modeBadge === 'live' ? (
+              <span className="hidden rounded-sm border border-confirmed-border bg-confirmed-bg px-2 py-0.5 text-[11px] font-medium text-confirmed sm:inline">
+                Live AI Context
+              </span>
+            ) : (
+              <span className="hidden rounded-sm border border-border bg-surface-subtle px-2 py-0.5 text-[11px] font-medium text-muted-foreground sm:inline">
+                Demo Mode
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -192,7 +200,11 @@ export function AppLayout({
       <footer className="border-t border-border bg-card py-4">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 text-xs text-muted-foreground sm:px-6">
           <span>BriefReady — Evidence-backed requirement scoping</span>
-          <span>Phase 2 Frontend (Demo / Mock Analysis Mode)</span>
+          <span>
+            {modeBadge === 'live'
+              ? 'Phase 3 — Live Gemini Project Context Engine'
+              : 'Phase 2 Demo Preview (Mock Fixtures)'}
+          </span>
         </div>
       </footer>
 

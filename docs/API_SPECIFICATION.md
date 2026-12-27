@@ -634,3 +634,64 @@ Returns `{ clientQuestions, deliverables, definitionOfDone, warnings }` with val
 - Stack traces, internal prompts, and `GEMINI_API_KEY` are **never** included in API error responses.
 - `Retry-After` response header is forwarded when returning `429` if available from upstream.
 - Every error includes `requestId` for safe log correlation.
+
+---
+
+## Phase 3 Implemented Endpoint — `POST /api/project-understanding`
+
+Implemented using the Phase 1 `{ success, message, data }` / `{ success: false, error }` envelope convention.
+
+### Request (`application/json`)
+
+```json
+{
+  "projectRequest": "Build a platform where farmers can upload crop images and identify plant diseases using AI.",
+  "analysisMode": "essential"
+}
+```
+
+- `projectRequest`: trimmed non-empty string (`10`–`15,000` characters).
+- `analysisMode`: `'essential' | 'deep'`.
+
+### Response (`200 OK`)
+
+```json
+{
+  "success": true,
+  "message": "Project context successfully generated",
+  "data": {
+    "projectContext": {
+      "projectTitle": "AI-Powered Agricultural Disease Detection Platform",
+      "projectType": "AI-powered application",
+      "domain": "Agriculture",
+      "subdomain": "Crop health and disease detection",
+      "primaryObjective": {
+        "description": "Help farmers identify plant diseases using crop images.",
+        "problemAddressed": null,
+        "intendedOutcome": null,
+        "basis": "explicit",
+        "evidence": "identify plant diseases"
+      },
+      "targetUsers": [{ "name": "Farmers", "basis": "explicit", "evidence": "farmers" }],
+      "secondaryUsers": [],
+      "stakeholders": [],
+      "primaryWorkflows": [],
+      "coreConcepts": [],
+      "projectCharacteristics": [],
+      "contextualConsiderations": [],
+      "unknowns": []
+    },
+    "meta": {
+      "analysisMode": "essential",
+      "provider": "gemini",
+      "model": "gemini-3.8-flash",
+      "promptVersion": "1.0.0",
+      "unverifiedEvidenceDowngrades": 0
+    }
+  }
+}
+```
+
+### Error Codes
+
+`INVALID_JSON` (`400`), `VALIDATION_ERROR` (`400`), `PAYLOAD_TOO_LARGE` (`413`), `UNSUPPORTED_MEDIA_TYPE` (`415`), `LLM_RATE_LIMITED` (`429`), `LLM_AUTH_ERROR` (`502`), `LLM_EMPTY_RESPONSE` (`502`), `LLM_INVALID_JSON` (`502`), `LLM_SCHEMA_VALIDATION_ERROR` (`502`), `LLM_PROVIDER_ERROR` (`502`), `LLM_NOT_CONFIGURED` (`503`), `LLM_UNAVAILABLE` (`503`), `LLM_TIMEOUT` (`504`), `INTERNAL_ERROR` (`500`).

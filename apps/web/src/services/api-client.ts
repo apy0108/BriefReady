@@ -1,12 +1,39 @@
-import { healthResponseSchema } from '@briefready/schemas';
+import {
+  apiErrorResponseSchema,
+  healthResponseSchema,
+  projectUnderstandingResponseSchema,
+  requirementDiscoveryResponseSchema,
+} from '@briefready/schemas';
+import type {
+  ProjectUnderstandingData,
+  ProjectUnderstandingRequest,
+  RequirementDiscoveryData,
+  RequirementDiscoveryRequest,
+} from '@briefready/shared-types';
 import { normalizeBaseUrl } from '@briefready/shared-utils';
 import type { HealthCheckResult } from '@/types/api';
 
 const DEFAULT_API_BASE_URL = 'http://localhost:8787';
+// Intentionally longer than the backend's 20s default GEMINI_TIMEOUT_MS so the client
+// receives the backend's structured 503/429/504 error response instead of aborting first.
+export const DEFAULT_FRONTEND_REQUEST_TIMEOUT_MS = 28_000;
 
 export interface ApiClientOptions {
   baseUrl?: string;
+  requestTimeoutMs?: number;
   fetchFn?: typeof fetch;
+}
+
+export class ApiClientError extends Error {
+  readonly code: string;
+  readonly statusCode: number;
+
+  constructor(message: string, code: string, statusCode: number) {
+    super(message);
+    this.name = 'ApiClientError';
+    this.code = code;
+    this.statusCode = statusCode;
+  }
 }
 
 export function getApiBaseUrl(): string {
@@ -18,9 +45,47 @@ export function getApiBaseUrl(): string {
   return normalizeBaseUrl(candidate);
 }
 
+function getFriendlyErrorMessage(code: string, statusCode: number, fallback: string): string {
+  if (code === 'LLM_NOT_CONFIGURED') {
+    return fallback;
+  }
+  if (code === 'LLM_NETWORK_ERROR') {
+    return 'Unable to reach the AI analysis service due to a network or runtime error. Please try again.';
+  }
+  if (code === 'LLM_AUTH_ERROR' || statusCode === 401 || statusCode === 403) {
+    return 'AI service authentication or permission error. Please check the backend configuration.';
+  }
+  if (code === 'LLM_RATE_LIMITED' || statusCode === 429) {
+    return 'API request limit reached. Please try again later.';
+  }
+  if (code === 'LLM_UNAVAILABLE' || statusCode === 503) {
+    return 'Gemini is temporarily experiencing high demand. Please try again shortly.';
+  }
+  if (code === 'LLM_TIMEOUT' || code === 'LLM_UPSTREAM_TIMEOUT' || statusCode === 504) {
+    return 'The analysis request exceeded its time limit.';
+  }
+  if (code === 'LLM_BAD_GATEWAY') {
+    return 'Upstream AI gateway error. Please try again shortly.';
+  }
+  if (code === 'LLM_INCOMPLETE_RESPONSE') {
+    return 'The AI response was incomplete. Please try again.';
+  }
+  if (code === 'LLM_BLOCKED_RESPONSE') {
+    return 'The request could not be processed by the AI service.';
+  }
+  if (code === 'LLM_INVALID_JSON') {
+    return 'The AI returned an invalid structured response.';
+  }
+  if (code === 'LLM_SCHEMA_VALIDATION_ERROR') {
+    return 'The AI response did not match the expected data structure.';
+  }
+  return fallback;
+}
+
 export function createApiClient(options: ApiClientOptions = {}) {
   const baseUrl = normalizeBaseUrl(options.baseUrl ?? getApiBaseUrl());
-  const fetchFn = options.fetchFn ?? fetch;
+  const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_FRONTEND_REQUEST_TIMEOUT_MS;
+  const fetchFn = options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
 
   async function checkHealth(signal?: AbortSignal): Promise<HealthCheckResult> {
     try {
@@ -70,9 +135,205 @@ export function createApiClient(options: ApiClientOptions = {}) {
     }
   }
 
+  async function understandProject(
+    request: ProjectUnderstandingRequest,
+    externalSignal?: AbortSignal,
+  ): Promise<ProjectUnderstandingData> {
+    const timeoutController = new AbortController();
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      timeoutController.abort();
+    }, requestTimeoutMs);
+
+    const onExternalAbort = () => timeoutController.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        clearTimeout(timeoutId);
+        timeoutController.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
+    let response: Response;
+    try {
+      response = await fetchFn(`${baseUrl}/api/project-understanding`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(request),
+        signal: timeoutController.signal,
+      });
+    } catch (error) {
+      if (timedOut) {
+        throw new ApiClientError(
+          'The analysis request exceeded its time limit.',
+          'LLM_TIMEOUT',
+          504,
+        );
+      }
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw error;
+      }
+      throw new ApiClientError(
+        'Unable to reach the BriefReady API. Check that the backend server is running.',
+        'NETWORK_ERROR',
+        0,
+      );
+    } finally {
+      clearTimeout(timeoutId);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+    }
+
+    let json: unknown;
+    try {
+      json = await response.json();
+    } catch {
+      throw new ApiClientError(
+        `API returned a non-JSON response (status ${response.status}).`,
+        'INVALID_RESPONSE',
+        response.status,
+      );
+    }
+
+    if (!response.ok) {
+      const errorParsed = apiErrorResponseSchema.safeParse(json);
+      if (errorParsed.success) {
+        const { code, statusCode, message } = errorParsed.data.error;
+        throw new ApiClientError(
+          getFriendlyErrorMessage(code, statusCode, message),
+          code,
+          statusCode,
+        );
+      }
+      throw new ApiClientError(
+        getFriendlyErrorMessage(
+          'API_ERROR',
+          response.status,
+          `Request failed with status ${response.status}.`,
+        ),
+        'API_ERROR',
+        response.status,
+      );
+    }
+
+    const parsed = projectUnderstandingResponseSchema.safeParse(json);
+    if (!parsed.success) {
+      throw new ApiClientError(
+        'The AI returned an invalid structured response. Please try again.',
+        'INVALID_SCHEMA',
+        502,
+      );
+    }
+
+    return parsed.data.data;
+  }
+
+  async function discoverRequirements(
+    request: RequirementDiscoveryRequest,
+    externalSignal?: AbortSignal,
+  ): Promise<RequirementDiscoveryData> {
+    const timeoutController = new AbortController();
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      timeoutController.abort();
+    }, requestTimeoutMs);
+
+    const onExternalAbort = () => timeoutController.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        clearTimeout(timeoutId);
+        timeoutController.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
+    let response: Response;
+    try {
+      response = await fetchFn(`${baseUrl}/api/requirement-discovery`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(request),
+        signal: timeoutController.signal,
+      });
+    } catch (error) {
+      if (timedOut) {
+        throw new ApiClientError(
+          'The analysis request exceeded its time limit.',
+          'LLM_TIMEOUT',
+          504,
+        );
+      }
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw error;
+      }
+      throw new ApiClientError(
+        'Unable to reach the BriefReady API. Check that the backend server is running.',
+        'NETWORK_ERROR',
+        0,
+      );
+    } finally {
+      clearTimeout(timeoutId);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+    }
+
+    let json: unknown;
+    try {
+      json = await response.json();
+    } catch {
+      throw new ApiClientError(
+        `API returned a non-JSON response (status ${response.status}).`,
+        'INVALID_RESPONSE',
+        response.status,
+      );
+    }
+
+    if (!response.ok) {
+      const errorParsed = apiErrorResponseSchema.safeParse(json);
+      if (errorParsed.success) {
+        const { code, statusCode, message } = errorParsed.data.error;
+        throw new ApiClientError(
+          getFriendlyErrorMessage(code, statusCode, message),
+          code,
+          statusCode,
+        );
+      }
+      throw new ApiClientError(
+        getFriendlyErrorMessage(
+          'API_ERROR',
+          response.status,
+          `Request failed with status ${response.status}.`,
+        ),
+        'API_ERROR',
+        response.status,
+      );
+    }
+
+    const parsed = requirementDiscoveryResponseSchema.safeParse(json);
+    if (!parsed.success) {
+      throw new ApiClientError(
+        'The AI response did not match the expected data structure.',
+        'INVALID_SCHEMA',
+        502,
+      );
+    }
+
+    return parsed.data.data;
+  }
+
   return {
     baseUrl,
     checkHealth,
+    understandProject,
+    discoverRequirements,
   };
 }
 

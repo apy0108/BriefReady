@@ -1,6 +1,15 @@
-import { useCallback, useState } from 'react';
+import type { ProjectUnderstandingData, RequirementDiscoveryData } from '@briefready/shared-types';
+import { useCallback, useRef, useState } from 'react';
 import type { AnalysisService } from '@/services/analysis-service';
 import { mockAnalysisService } from '@/services/mock-analysis-service';
+import {
+  liveProjectUnderstandingService,
+  type ProjectUnderstandingService,
+} from '@/services/project-understanding-service';
+import {
+  liveRequirementDiscoveryService,
+  type RequirementDiscoveryService,
+} from '@/services/requirement-discovery-service';
 import type {
   AnalysisMode,
   BriefSectionKey,
@@ -12,13 +21,37 @@ import type {
   WorkspaceSection,
 } from '@/types/domain';
 
-export function useWorkspace(service: AnalysisService = mockAnalysisService) {
+export interface LiveContextState {
+  originalRequest: string;
+  data: ProjectUnderstandingData;
+}
+
+export interface UseWorkspaceOptions {
+  understandingService?: ProjectUnderstandingService;
+  discoveryService?: RequirementDiscoveryService;
+  mockService?: AnalysisService;
+}
+
+export function useWorkspace(options: UseWorkspaceOptions = {}) {
+  const understandingService = options.understandingService ?? liveProjectUnderstandingService;
+  const discoveryService = options.discoveryService ?? liveRequirementDiscoveryService;
+  const mockService = options.mockService ?? mockAnalysisService;
+
   const [activeSection, setActiveSection] = useState<WorkspaceSection>('analyze');
   const [rawRequest, setRawRequest] = useState('');
   const [analysisMode, setAnalysisMode] = useState<AnalysisMode>('essential');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const inFlightRef = useRef(false);
 
+  // Phase 3 live context state + Phase 4 live requirement discovery state
+  const [liveContext, setLiveContext] = useState<LiveContextState | null>(null);
+  const [liveDiscovery, setLiveDiscovery] = useState<RequirementDiscoveryData | null>(null);
+  const [isDiscovering, setIsDiscovering] = useState(false);
+  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
+  const discoveryInFlightRef = useRef(false);
+
+  // Phase 2 optional mock preview state
   const [sourceAnalysis, setSourceAnalysis] = useState<ProjectAnalysis | null>(null);
   const [brief, setBrief] = useState<ProjectBrief | null>(null);
   const [deliverables, setDeliverables] = useState<Deliverable[]>([]);
@@ -27,18 +60,66 @@ export function useWorkspace(service: AnalysisService = mockAnalysisService) {
 
   const runAnalysis = useCallback(
     async (requestOverride?: string, modeOverride?: AnalysisMode) => {
-      const textToAnalyze = requestOverride ?? rawRequest;
+      if (inFlightRef.current) return;
+
+      const textToAnalyze = (requestOverride ?? rawRequest).trim();
       const modeToRun = modeOverride ?? analysisMode;
 
+      inFlightRef.current = true;
       setIsAnalyzing(true);
       setAnalysisError(null);
 
       try {
-        const result = await service.analyze({
+        const result = await understandingService.understand({
+          projectRequest: textToAnalyze,
+          analysisMode: modeToRun,
+        });
+
+        setLiveContext({
+          originalRequest: textToAnalyze,
+          data: result,
+        });
+        setLiveDiscovery(null);
+        setDiscoveryError(null);
+        // Clear any previous demo preview so live context never shows stale mock counts.
+        setSourceAnalysis(null);
+        setBrief(null);
+        setDeliverables([]);
+        setQuestions([]);
+        setDefinitionOfDone([]);
+        setActiveSection('analysis');
+      } catch (err) {
+        setAnalysisError(
+          err instanceof Error ? err.message : 'Unable to understand project request.',
+        );
+      } finally {
+        inFlightRef.current = false;
+        setIsAnalyzing(false);
+      }
+    },
+    [analysisMode, rawRequest, understandingService],
+  );
+
+  const runDemoPreview = useCallback(
+    async (requestOverride?: string, modeOverride?: AnalysisMode) => {
+      if (inFlightRef.current) return;
+
+      const textToAnalyze = requestOverride ?? rawRequest;
+      const modeToRun = modeOverride ?? analysisMode;
+
+      inFlightRef.current = true;
+      setIsAnalyzing(true);
+      setAnalysisError(null);
+
+      try {
+        const result = await mockService.analyze({
           rawRequest: textToAnalyze,
           mode: modeToRun,
         });
 
+        setLiveContext(null);
+        setLiveDiscovery(null);
+        setDiscoveryError(null);
         setSourceAnalysis(result);
         setBrief(structuredClone(result.brief));
         setDeliverables(structuredClone(result.deliverables));
@@ -46,13 +127,38 @@ export function useWorkspace(service: AnalysisService = mockAnalysisService) {
         setDefinitionOfDone(structuredClone(result.definitionOfDone));
         setActiveSection('analysis');
       } catch (err) {
-        setAnalysisError(err instanceof Error ? err.message : 'Unable to analyze project request.');
+        setAnalysisError(err instanceof Error ? err.message : 'Unable to load demo preview.');
       } finally {
+        inFlightRef.current = false;
         setIsAnalyzing(false);
       }
     },
-    [analysisMode, rawRequest, service],
+    [analysisMode, mockService, rawRequest],
   );
+
+  const runRequirementDiscovery = useCallback(async () => {
+    if (!liveContext || discoveryInFlightRef.current) return;
+
+    discoveryInFlightRef.current = true;
+    setIsDiscovering(true);
+    setDiscoveryError(null);
+
+    try {
+      const result = await discoveryService.discover({
+        originalRequest: liveContext.originalRequest,
+        projectContext: liveContext.data.projectContext,
+        analysisMode: liveContext.data.meta.analysisMode,
+      });
+      setLiveDiscovery(result);
+    } catch (err) {
+      setDiscoveryError(
+        err instanceof Error ? err.message : 'Unable to discover project requirements.',
+      );
+    } finally {
+      discoveryInFlightRef.current = false;
+      setIsDiscovering(false);
+    }
+  }, [discoveryService, liveContext]);
 
   const updateBriefSection = useCallback((key: BriefSectionKey, content: string) => {
     setBrief((current) => {
@@ -198,12 +304,18 @@ export function useWorkspace(service: AnalysisService = mockAnalysisService) {
     isAnalyzing,
     analysisError,
     setAnalysisError,
+    liveContext,
+    liveDiscovery,
+    isDiscovering,
+    discoveryError,
     sourceAnalysis,
     brief,
     deliverables,
     questions,
     definitionOfDone,
     runAnalysis,
+    runRequirementDiscovery,
+    runDemoPreview,
     updateBriefSection,
     resetBrief,
     toggleDeliverable,

@@ -8,19 +8,31 @@ import { DefinitionOfDonePage } from '@/pages/DefinitionOfDonePage';
 import { DeliverablesPage } from '@/pages/DeliverablesPage';
 import { QuestionsPage } from '@/pages/QuestionsPage';
 import type { AnalysisService } from '@/services/analysis-service';
+import type { ProjectUnderstandingService } from '@/services/project-understanding-service';
+import type { RequirementDiscoveryService } from '@/services/requirement-discovery-service';
 
 export interface AppProps {
+  understandingService?: ProjectUnderstandingService;
+  discoveryService?: RequirementDiscoveryService;
   analysisService?: AnalysisService;
 }
 
-export function App({ analysisService }: AppProps) {
+export function App({ understandingService, discoveryService, analysisService }: AppProps) {
   const { health, recheck } = useBackendHealth();
-  const workspace = useWorkspace(analysisService);
+  const workspace = useWorkspace({
+    understandingService,
+    discoveryService,
+    mockService: analysisService,
+  });
+
+  const hasAnalysis = workspace.liveContext !== null || workspace.sourceAnalysis !== null;
+  const modeBadge = workspace.sourceAnalysis !== null ? 'demo' : 'live';
 
   return (
     <AppLayout
       activeSection={workspace.activeSection}
-      hasAnalysis={workspace.sourceAnalysis !== null}
+      hasAnalysis={hasAnalysis}
+      modeBadge={modeBadge}
       onSelectSection={workspace.setActiveSection}
       health={health}
       onRetryHealth={recheck}
@@ -35,11 +47,20 @@ export function App({ analysisService }: AppProps) {
           analysisError={workspace.analysisError}
           onClearError={() => workspace.setAnalysisError(null)}
           onSubmit={() => void workspace.runAnalysis()}
+          onPreviewDemo={() => void workspace.runDemoPreview()}
         />
       ) : null}
 
       {workspace.activeSection === 'analysis' ? (
-        <AnalysisPage analysis={workspace.sourceAnalysis} onNavigate={workspace.setActiveSection} />
+        <AnalysisPage
+          liveContext={workspace.liveContext}
+          liveDiscovery={workspace.liveDiscovery}
+          isDiscovering={workspace.isDiscovering}
+          discoveryError={workspace.discoveryError}
+          onRunDiscovery={() => void workspace.runRequirementDiscovery()}
+          analysis={workspace.sourceAnalysis}
+          onNavigate={workspace.setActiveSection}
+        />
       ) : null}
 
       {workspace.activeSection === 'brief' ? (
