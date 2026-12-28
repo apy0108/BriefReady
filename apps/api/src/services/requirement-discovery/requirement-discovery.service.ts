@@ -115,9 +115,14 @@ export class RequirementDiscoveryService {
     const normalized = normalizeDiscoveryOutput(validated.data, trimmedRequest);
 
     return {
+      ...(normalized.projectScope !== undefined ? { projectScope: normalized.projectScope } : {}),
       discoveredRequirements: normalized.discoveredRequirements,
       discoverySummary: normalized.discoverySummary,
       importantDecisions: normalized.importantDecisions,
+      ...(normalized.missingInformation !== undefined
+        ? { missingInformation: normalized.missingInformation }
+        : {}),
+      ...(normalized.ambiguities !== undefined ? { ambiguities: normalized.ambiguities } : {}),
       dependencyInsights: normalized.dependencyInsights,
       ...(normalized.contradictions !== undefined
         ? { contradictions: normalized.contradictions }

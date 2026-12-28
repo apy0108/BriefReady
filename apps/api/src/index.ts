@@ -5,9 +5,11 @@ import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { requestLoggerMiddleware } from './middleware/logger.js';
 import { requestIdMiddleware } from './middleware/request-id.js';
 import type { LLMProvider } from './providers/llm/llm-provider.interface.js';
+import { createEvidenceVerificationRoutes } from './routes/evidence-verification.js';
 import { healthRoutes } from './routes/health.route.js';
 import { createProjectUnderstandingRoutes } from './routes/project-understanding.js';
 import { createRequirementDiscoveryRoutes } from './routes/requirement-discovery.js';
+import { createRequirementRefinementRoutes } from './routes/requirement-refinement.js';
 
 export interface CreateAppOptions {
   llmProvider?: LLMProvider;
@@ -23,6 +25,8 @@ export function createApp(options: CreateAppOptions = {}): Hono<AppEnv> {
   app.route('/api', healthRoutes);
   app.route('/api', createProjectUnderstandingRoutes(options.llmProvider));
   app.route('/api', createRequirementDiscoveryRoutes(options.llmProvider));
+  app.route('/api', createEvidenceVerificationRoutes());
+  app.route('/api', createRequirementRefinementRoutes(options.llmProvider));
 
   app.notFound(notFoundHandler);
   app.onError(errorHandler);

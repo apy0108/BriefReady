@@ -8,20 +8,32 @@ import { DefinitionOfDonePage } from '@/pages/DefinitionOfDonePage';
 import { DeliverablesPage } from '@/pages/DeliverablesPage';
 import { QuestionsPage } from '@/pages/QuestionsPage';
 import type { AnalysisService } from '@/services/analysis-service';
+import type { EvidenceVerificationClientService } from '@/services/evidence-verification-service';
 import type { ProjectUnderstandingService } from '@/services/project-understanding-service';
 import type { RequirementDiscoveryService } from '@/services/requirement-discovery-service';
+import type { RequirementRefinementClientService } from '@/services/requirement-refinement-service';
 
 export interface AppProps {
   understandingService?: ProjectUnderstandingService;
   discoveryService?: RequirementDiscoveryService;
+  verificationService?: EvidenceVerificationClientService;
+  refinementService?: RequirementRefinementClientService;
   analysisService?: AnalysisService;
 }
 
-export function App({ understandingService, discoveryService, analysisService }: AppProps) {
+export function App({
+  understandingService,
+  discoveryService,
+  verificationService,
+  refinementService,
+  analysisService,
+}: AppProps) {
   const { health, recheck } = useBackendHealth();
   const workspace = useWorkspace({
     understandingService,
     discoveryService,
+    verificationService,
+    refinementService,
     mockService: analysisService,
   });
 
@@ -63,6 +75,22 @@ export function App({ understandingService, discoveryService, analysisService }:
           onUpdateUserEdit={workspace.updateUserEdit}
           onDismissDeepNotices={workspace.dismissDeepEditNotices}
           onRunDiscovery={() => void workspace.runRequirementDiscovery()}
+          verificationReport={workspace.verificationReport}
+          isVerifying={workspace.isVerifying}
+          verificationError={workspace.verificationError}
+          reviewDecisions={workspace.reviewDecisions}
+          onRunVerification={() => void workspace.runEvidenceVerification()}
+          onSetReviewDecision={workspace.setIssueReviewDecision}
+          refinementReport={workspace.refinementReport}
+          isRefining={workspace.isRefining}
+          refinementError={workspace.refinementError}
+          refinementApprovals={workspace.refinementApprovals}
+          refinementEdits={workspace.refinementEdits}
+          duplicateDecisions={workspace.duplicateDecisions}
+          onRunRefinement={() => void workspace.runRequirementRefinement()}
+          onSetRefinementApproval={workspace.setRefinementApproval}
+          onSetRefinementEdit={workspace.setRefinementEdit}
+          onSetDuplicateDecision={workspace.setDuplicateDecision}
           analysis={workspace.sourceAnalysis}
           onNavigate={workspace.setActiveSection}
         />

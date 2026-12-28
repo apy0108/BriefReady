@@ -2,13 +2,19 @@ import {
   apiErrorResponseSchema,
   healthResponseSchema,
   projectUnderstandingResponseSchema,
+  refineRequirementsResponseSchema,
   requirementDiscoveryResponseSchema,
+  verifyEvidenceResponseSchema,
 } from '@briefready/schemas';
 import type {
   ProjectUnderstandingData,
   ProjectUnderstandingRequest,
+  RefineRequirementsRequest,
   RequirementDiscoveryData,
   RequirementDiscoveryRequest,
+  RequirementRefinementReport,
+  VerificationAuditReport,
+  VerifyEvidenceRequest,
 } from '@briefready/shared-types';
 import { normalizeBaseUrl } from '@briefready/shared-utils';
 import type { HealthCheckResult } from '@/types/api';
@@ -332,11 +338,199 @@ export function createApiClient(options: ApiClientOptions = {}) {
     return parsed.data.data;
   }
 
+  async function verifyEvidence(
+    request: VerifyEvidenceRequest,
+    externalSignal?: AbortSignal,
+  ): Promise<VerificationAuditReport> {
+    const timeoutController = new AbortController();
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      timeoutController.abort();
+    }, requestTimeoutMs);
+
+    const onExternalAbort = () => timeoutController.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        clearTimeout(timeoutId);
+        timeoutController.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
+    let response: Response;
+    try {
+      response = await fetchFn(`${baseUrl}/api/v1/analyses/verify-evidence`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(request),
+        signal: timeoutController.signal,
+      });
+    } catch (error) {
+      if (timedOut) {
+        throw new ApiClientError(
+          'Evidence verification timed out. Please try again.',
+          'VERIFICATION_TIMEOUT',
+          504,
+        );
+      }
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw error;
+      }
+      throw new ApiClientError(
+        'Unable to reach the BriefReady API. Check that the backend server is running.',
+        'NETWORK_ERROR',
+        0,
+      );
+    } finally {
+      clearTimeout(timeoutId);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+    }
+
+    let json: unknown;
+    try {
+      json = await response.json();
+    } catch {
+      throw new ApiClientError(
+        `API returned a non-JSON response (status ${response.status}).`,
+        'INVALID_RESPONSE',
+        response.status,
+      );
+    }
+
+    if (!response.ok) {
+      const errorParsed = apiErrorResponseSchema.safeParse(json);
+      if (errorParsed.success) {
+        const { code, statusCode, message } = errorParsed.data.error;
+        throw new ApiClientError(message, code, statusCode);
+      }
+      throw new ApiClientError(
+        `Request failed with status ${response.status}.`,
+        'API_ERROR',
+        response.status,
+      );
+    }
+
+    const parsed = verifyEvidenceResponseSchema.safeParse(json);
+    if (!parsed.success) {
+      throw new ApiClientError(
+        'The verification report did not match the expected schema.',
+        'INVALID_SCHEMA',
+        502,
+      );
+    }
+
+    return parsed.data.data;
+  }
+
+  async function refineRequirements(
+    request: RefineRequirementsRequest,
+    externalSignal?: AbortSignal,
+  ): Promise<RequirementRefinementReport> {
+    const timeoutController = new AbortController();
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      timeoutController.abort();
+    }, deepRequestTimeoutMs);
+
+    const onExternalAbort = () => timeoutController.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        clearTimeout(timeoutId);
+        timeoutController.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
+    let response: Response;
+    try {
+      response = await fetchFn(`${baseUrl}/api/v1/analyses/refine-requirements`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(request),
+        signal: timeoutController.signal,
+      });
+    } catch (error) {
+      if (timedOut) {
+        throw new ApiClientError(
+          'The refinement request exceeded its time limit.',
+          'LLM_TIMEOUT',
+          504,
+        );
+      }
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw error;
+      }
+      throw new ApiClientError(
+        'Unable to reach the BriefReady API. Check that the backend server is running.',
+        'NETWORK_ERROR',
+        0,
+      );
+    } finally {
+      clearTimeout(timeoutId);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+    }
+
+    let json: unknown;
+    try {
+      json = await response.json();
+    } catch {
+      throw new ApiClientError(
+        `API returned a non-JSON response (status ${response.status}).`,
+        'INVALID_RESPONSE',
+        response.status,
+      );
+    }
+
+    if (!response.ok) {
+      const errorParsed = apiErrorResponseSchema.safeParse(json);
+      if (errorParsed.success) {
+        const { code, statusCode, message } = errorParsed.data.error;
+        throw new ApiClientError(
+          getFriendlyErrorMessage(code, statusCode, message),
+          code,
+          statusCode,
+        );
+      }
+      throw new ApiClientError(
+        getFriendlyErrorMessage(
+          'API_ERROR',
+          response.status,
+          `Request failed with status ${response.status}.`,
+        ),
+        'API_ERROR',
+        response.status,
+      );
+    }
+
+    const parsed = refineRequirementsResponseSchema.safeParse(json);
+    if (!parsed.success) {
+      throw new ApiClientError(
+        'The refinement report did not match the expected schema.',
+        'INVALID_SCHEMA',
+        502,
+      );
+    }
+
+    return parsed.data.data;
+  }
+
   return {
     baseUrl,
     checkHealth,
     understandProject,
     discoverRequirements,
+    verifyEvidence,
+    refineRequirements,
   };
 }
 

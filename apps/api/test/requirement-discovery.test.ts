@@ -132,7 +132,11 @@ describe('POST /api/requirement-discovery — domain test cases', () => {
       totalRequirements: 7,
       confirmed: 2,
       unclear: 0,
+      inferred: 0,
       missing: 5,
+      ambiguities: 0,
+      contradictions: 0,
+      missingInformation: 0,
     });
     expect(parsed.data.dependencyInsights[0]?.isSuggested).toBe(true);
   });
@@ -222,7 +226,11 @@ describe('POST /api/requirement-discovery — domain test cases', () => {
       totalRequirements: 7,
       confirmed: 1,
       unclear: 1,
+      inferred: 0,
       missing: 5,
+      ambiguities: 0,
+      contradictions: 0,
+      missingInformation: 0,
     });
   });
 
@@ -412,7 +420,11 @@ describe('POST /api/requirement-discovery — integrity, validation & error hand
       totalRequirements: 0,
       confirmed: 0,
       unclear: 0,
+      inferred: 0,
       missing: 0,
+      ambiguities: 0,
+      contradictions: 0,
+      missingInformation: 0,
     });
   });
 
@@ -552,5 +564,275 @@ describe('POST /api/requirement-discovery — integrity, validation & error hand
     expect(parsed.data.risksAndConstraints?.[1]?.basis).toBe('inferred');
     expect(parsed.data.risksAndConstraints?.[1]?.evidence).toBeNull();
     expect(parsed.data.meta.unverifiedEvidenceDowngrades).toBe(2);
+  });
+
+  it('passes complete Phase 3 context to prompt and normalizes Stage A-F fields (inferred, decomposition, missingInfo, ambiguities, typed relationships)', async () => {
+    const request =
+      'Users should be able to book appointments online with fast confirmation emails.';
+    const fullContext = makeContext({
+      stakeholders: [{ name: 'Clinic receptionist', basis: 'inferred', evidence: null }],
+      primaryObjective: {
+        description: 'Let patients schedule appointments online.',
+        problemAddressed: 'Manual phone scheduling overhead',
+        intendedOutcome: 'Reduced missed bookings',
+        basis: 'explicit',
+        evidence: 'book appointments online',
+      },
+      unknowns: [{ topic: 'Calendar sync', description: 'Google/Outlook integration unknown.' }],
+    });
+
+    const raw = {
+      projectScope: {
+        problemStatement: 'Manual phone booking is slow.',
+        expectedOutcome: 'Online self-service booking.',
+        targetUsersSummary: 'Patients and clinic staff.',
+        coreActivities: ['Browse slots', 'Submit bookings'],
+        explicitlyIncluded: ['Online appointment booking'],
+        potentiallyOutOfScope: ['Insurance billing'],
+      },
+      discoveredRequirements: [
+        makeReq({
+          id: 'p1',
+          title: 'Online appointment booking',
+          status: 'confirmed',
+          basis: 'explicit',
+          evidence: { quote: 'book appointments online', source: 'original_request' },
+          requirementType: 'functional',
+          decisionNeeded: false,
+        }),
+        makeReq({
+          id: 'c1',
+          title: 'View available appointment slots',
+          status: 'inferred',
+          basis: 'explicit', // MUST be forced back to 'inferred'
+          evidence: { quote: 'show calendar slots', source: 'original_request' }, // unverified trigger -> stripped
+          requirementType: 'functional',
+          parentRequirementId: 'p1',
+          clarificationQuestion: 'Should slots respect staff buffer times?',
+        }),
+        makeReq({
+          id: 'u1',
+          title: 'Confirmation email latency',
+          status: 'unclear',
+          basis: 'explicit',
+          evidence: { quote: 'fast confirmation emails', source: 'original_request' },
+          requirementType: 'performance_scalability',
+          associatedAmbiguity: '"fast" has no numeric SLA.',
+        }),
+      ],
+      importantDecisions: ['Define confirmation delivery SLA.'],
+      missingInformation: [
+        {
+          id: 'm1',
+          topic: 'Cancellation & rescheduling rules',
+          whyItMatters: 'Prevents double-booked or orphaned slots.',
+          implementationImpact: 'Requires refund/slot-release workflow.',
+          clarificationQuestion: 'Can users cancel or reschedule after booking?',
+          severity: 'high',
+        },
+      ],
+      ambiguities: [
+        {
+          id: 'a1',
+          originalStatement: 'fast confirmation emails',
+          statementVerified: false, // normalizer verifies verbatim -> true
+          problemExplanation: 'No measurable delivery time target.',
+          possibleInterpretations: ['Within 10 seconds', 'Within 5 minutes'],
+          clarificationQuestion: 'What email delivery delay is acceptable?',
+          severity: 'medium',
+        },
+        {
+          id: 'a2',
+          originalStatement: 'instant SMS reminders',
+          statementVerified: true, // normalizer detects unverified -> false
+          problemExplanation: 'SMS not actually stated in request.',
+          possibleInterpretations: ['Optional future channel'],
+          clarificationQuestion: 'Are SMS reminders needed?',
+          severity: 'low',
+        },
+      ],
+      dependencyInsights: [
+        {
+          fromId: 'c1',
+          toId: 'p1',
+          relationship: 'Slot browsing supports the booking flow.',
+          relationshipType: 'supports',
+          isSuggested: true,
+        },
+        {
+          fromId: 'c1',
+          toId: 'p1',
+          relationship: 'Duplicate edge.',
+          relationshipType: 'supports',
+          isSuggested: true,
+        },
+      ],
+    };
+
+    const spy = vi.fn().mockResolvedValue({
+      rawText: JSON.stringify(raw),
+      provider: 'mock-gemini',
+      model: 'gemini-helium',
+    });
+
+    const app = createApp({ llmProvider: makeProvider('', spy) });
+    const res = await app.request('/api/requirement-discovery', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        originalRequest: request,
+        projectContext: fullContext,
+        analysisMode: 'deep',
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    // Verify complete Phase 3 fields were included in the prompt payload.
+    const sentUserContent = String(spy.mock.calls[0]?.[0].userContent);
+    expect(sentUserContent).toContain('Clinic receptionist');
+    expect(sentUserContent).toContain('Manual phone scheduling overhead');
+    expect(sentUserContent).toContain('Google/Outlook integration unknown.');
+
+    const parsed = requirementDiscoveryResponseSchema.parse(await res.json());
+    expect(parsed.data.projectScope?.explicitlyIncluded).toEqual(['Online appointment booking']);
+
+    const child = parsed.data.discoveredRequirements.find(
+      (r) => r.title === 'View available appointment slots',
+    );
+    expect(child?.status).toBe('inferred');
+    expect(child?.basis).toBe('inferred');
+    expect(child?.evidence).toBeNull();
+    expect(child?.parentRequirementId).toBe('REQ-001');
+
+    expect(parsed.data.missingInformation?.[0]?.id).toBe('MIS-001');
+    expect(parsed.data.ambiguities?.[0]?.id).toBe('AMB-001');
+    expect(parsed.data.ambiguities?.[0]?.statementVerified).toBe(true);
+    expect(parsed.data.ambiguities?.[1]?.statementVerified).toBe(false);
+
+    expect(parsed.data.dependencyInsights).toHaveLength(1);
+    expect(parsed.data.dependencyInsights[0]?.relationshipType).toBe('supports');
+
+    expect(parsed.data.discoverySummary).toEqual({
+      totalRequirements: 3,
+      confirmed: 1,
+      unclear: 1,
+      inferred: 1,
+      missing: 0,
+      ambiguities: 2,
+      contradictions: 0,
+      missingInformation: 1,
+    });
+  });
+
+  it('Regression: Personal portfolio keeps "clean and modern design" verified, responsive confirmed, tech stack missing, and reconciles scope consistency', async () => {
+    const request =
+      'I need a personal portfolio website to showcase my projects, skills and contact information. I want a clean and modern design that works on mobile and desktop.';
+
+    const raw = {
+      projectScope: {
+        problemStatement: 'Present personal work, skills, and contact info online.',
+        expectedOutcome: 'Responsive portfolio website.',
+        targetUsersSummary: 'Visitors, recruiters, and potential clients.',
+        coreActivities: ['Browse projects', 'View skills', 'Find contact info'],
+        explicitlyIncluded: [
+          'Clean and Modern Visual Design',
+          'Responsive mobile and desktop support',
+          'Unverified CMS Platform',
+        ],
+        potentiallyOutOfScope: ['E-commerce checkout and payments'],
+      },
+      discoveredRequirements: [
+        makeReq({
+          id: 'p1',
+          title: 'Clean and Modern Visual Design',
+          status: 'unclear',
+          basis: 'explicit',
+          // Wrapped smart quotes + trailing period + capitalization
+          evidence: { quote: '“Clean and modern design.”', source: 'original_request' },
+          reasoning: 'Mentioned explicitly, though "clean and modern" needs measurable design direction.',
+          decisionNeeded: true,
+        }),
+        makeReq({
+          id: 'p2',
+          title: 'Responsive mobile and desktop support',
+          status: 'confirmed',
+          basis: 'explicit',
+          evidence: { quote: 'works on mobile  and\ndesktop', source: 'original_request' },
+          reasoning: 'Explicitly requested responsive device support.',
+          decisionNeeded: false,
+        }),
+        makeReq({
+          id: 'p3',
+          title: 'Technology stack',
+          status: 'missing',
+          basis: 'inferred',
+          evidence: null,
+          reasoning: 'No frontend framework or hosting preference specified.',
+          decisionNeeded: true,
+        }),
+        makeReq({
+          id: 'p4',
+          title: 'Unverified CMS Platform',
+          status: 'confirmed',
+          basis: 'explicit',
+          // Fabricated quote -> downgraded to missing and MUST be removed from explicitlyIncluded!
+          evidence: { quote: 'managed through headless CMS', source: 'original_request' },
+          reasoning: 'No CMS mentioned in original request.',
+          decisionNeeded: true,
+        }),
+      ],
+      importantDecisions: ['Confirm preferred technology stack and design references.'],
+      dependencyInsights: [],
+    };
+
+    const app = createApp({ llmProvider: makeProvider(JSON.stringify(raw)) });
+    const res = await app.request('/api/requirement-discovery', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        originalRequest: request,
+        projectContext: makeContext({ projectTitle: 'Personal Portfolio Website' }),
+        analysisMode: 'essential',
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const parsed = requirementDiscoveryResponseSchema.parse(await res.json());
+    const byTitle = new Map(parsed.data.discoveredRequirements.map((r) => [r.title, r]));
+
+    expect(byTitle.get('Clean and Modern Visual Design')?.status).toBe('unclear');
+    expect(byTitle.get('Clean and Modern Visual Design')?.evidence?.quote).toBe(
+      'clean and modern design',
+    );
+    expect(byTitle.get('Responsive mobile and desktop support')?.status).toBe('confirmed');
+    expect(byTitle.get('Responsive mobile and desktop support')?.evidence?.quote).toBe(
+      'works on mobile and desktop',
+    );
+    expect(byTitle.get('Technology stack')?.status).toBe('missing');
+    expect(byTitle.get('Technology stack')?.evidence).toBeNull();
+    expect(byTitle.get('Unverified CMS Platform')?.status).toBe('missing');
+    expect(byTitle.get('Unverified CMS Platform')?.evidence).toBeNull();
+
+    // Scope reconciliation: downgraded requirement cannot remain in explicitlyIncluded.
+    expect(parsed.data.projectScope?.explicitlyIncluded).not.toContain('Unverified CMS Platform');
+    expect(parsed.data.projectScope?.explicitlyIncluded).toContain(
+      'Clean and Modern Visual Design',
+    );
+    expect(parsed.data.projectScope?.potentiallyOutOfScope).toContain(
+      'E-commerce checkout and payments',
+    );
+    expect(parsed.data.projectScope?.potentiallyOutOfScope).toContain('Unverified CMS Platform');
+
+    expect(parsed.data.discoverySummary).toEqual({
+      totalRequirements: 4,
+      confirmed: 1,
+      unclear: 1,
+      inferred: 0,
+      missing: 2,
+      ambiguities: 0,
+      contradictions: 0,
+      missingInformation: 0,
+    });
+    expect(parsed.data.meta.unverifiedEvidenceDowngrades).toBe(1);
   });
 });

@@ -1,11 +1,21 @@
-import type { RequirementDiscoveryData, TwoStageStatus } from '@briefready/shared-types';
+import type {
+  ApprovalStatus,
+  DuplicateReviewAction,
+  RequirementDiscoveryData,
+  RequirementRefinementReport,
+  TwoStageStatus,
+  UserReviewDecision,
+  VerificationAuditReport,
+} from '@briefready/shared-types';
 import { ArrowRight, CheckCircle2, FileSearch, Info, Loader2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { EvidenceVerificationPanel } from '@/components/analysis/EvidenceVerificationPanel';
 import { KeyInsightsPanel } from '@/components/analysis/KeyInsightsPanel';
 import { OriginalRequestViewer } from '@/components/analysis/OriginalRequestViewer';
 import { ProjectContextPanel } from '@/components/analysis/ProjectContextPanel';
 import { ProjectOverviewCard } from '@/components/analysis/ProjectOverviewCard';
 import { RequirementDiscoveryPanel } from '@/components/analysis/RequirementDiscoveryPanel';
+import { RequirementRefinementPanel } from '@/components/analysis/RequirementRefinementPanel';
 import {
   type FilterValue,
   RequirementSummaryStrip,
@@ -35,6 +45,22 @@ export interface AnalysisPageProps {
   onUpdateUserEdit?: (key: string, value: string) => void;
   onDismissDeepNotices?: () => void;
   onRunDiscovery: () => void;
+  verificationReport?: VerificationAuditReport | null;
+  isVerifying?: boolean;
+  verificationError?: string | null;
+  reviewDecisions?: Record<string, UserReviewDecision>;
+  onRunVerification?: () => void;
+  onSetReviewDecision?: (issueId: string, decision: UserReviewDecision) => void;
+  refinementReport?: RequirementRefinementReport | null;
+  isRefining?: boolean;
+  refinementError?: string | null;
+  refinementApprovals?: Record<string, ApprovalStatus>;
+  refinementEdits?: Record<string, string>;
+  duplicateDecisions?: Record<string, DuplicateReviewAction>;
+  onRunRefinement?: () => void;
+  onSetRefinementApproval?: (refId: string, status: ApprovalStatus) => void;
+  onSetRefinementEdit?: (refId: string, value: string) => void;
+  onSetDuplicateDecision?: (dupId: string, action: DuplicateReviewAction) => void;
   analysis: ProjectAnalysis | null;
   onNavigate: (section: WorkspaceSection) => void;
 }
@@ -50,6 +76,22 @@ export function AnalysisPage({
   onUpdateUserEdit,
   onDismissDeepNotices,
   onRunDiscovery,
+  verificationReport = null,
+  isVerifying = false,
+  verificationError = null,
+  reviewDecisions = {},
+  onRunVerification,
+  onSetReviewDecision,
+  refinementReport = null,
+  isRefining = false,
+  refinementError = null,
+  refinementApprovals = {},
+  refinementEdits = {},
+  duplicateDecisions = {},
+  onRunRefinement,
+  onSetRefinementApproval,
+  onSetRefinementEdit,
+  onSetDuplicateDecision,
   analysis,
   onNavigate,
 }: AnalysisPageProps) {
@@ -212,12 +254,43 @@ export function AnalysisPage({
         ) : null}
 
         {liveTab === 'combined' || liveTab === 'deep' ? (
-          <RequirementDiscoveryPanel
-            discovery={liveDiscovery}
-            isDiscovering={isDiscovering}
-            discoveryError={discoveryError}
-            onRunDiscovery={onRunDiscovery}
-          />
+          <>
+            <RequirementDiscoveryPanel
+              discovery={liveDiscovery}
+              isDiscovering={isDiscovering}
+              discoveryError={discoveryError}
+              onRunDiscovery={onRunDiscovery}
+            />
+            {liveDiscovery && onRunVerification && onSetReviewDecision ? (
+              <EvidenceVerificationPanel
+                originalRequest={liveContext.originalRequest}
+                report={verificationReport}
+                isVerifying={isVerifying}
+                verificationError={verificationError}
+                reviewDecisions={reviewDecisions}
+                onRunVerification={onRunVerification}
+                onSetReviewDecision={onSetReviewDecision}
+              />
+            ) : null}
+            {verificationReport &&
+            onRunRefinement &&
+            onSetRefinementApproval &&
+            onSetRefinementEdit &&
+            onSetDuplicateDecision ? (
+              <RequirementRefinementPanel
+                report={refinementReport}
+                isRefining={isRefining}
+                refinementError={refinementError}
+                approvals={refinementApprovals}
+                userEdits={refinementEdits}
+                duplicateDecisions={duplicateDecisions}
+                onRunRefinement={onRunRefinement}
+                onSetApproval={onSetRefinementApproval}
+                onSetEdit={onSetRefinementEdit}
+                onSetDuplicateDecision={onSetDuplicateDecision}
+              />
+            ) : null}
+          </>
         ) : null}
       </div>
     );

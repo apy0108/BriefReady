@@ -1,11 +1,19 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import type { ProjectUnderstandingData, RequirementDiscoveryData } from '@briefready/shared-types';
+import type {
+  ProjectUnderstandingData,
+  RequirementDiscoveryData,
+  RequirementRefinementReport,
+  VerificationAuditReport,
+} from '@briefready/shared-types';
+import { computeSourceFingerprint } from '@briefready/shared-utils';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { createMockAnalysisService } from '@/services/mock-analysis-service';
+import type { EvidenceVerificationClientService } from '@/services/evidence-verification-service';
+import type { RequirementRefinementClientService } from '@/services/requirement-refinement-service';
 import type { ProjectUnderstandingService } from '@/services/project-understanding-service';
 import type { RequirementDiscoveryService } from '@/services/requirement-discovery-service';
 
@@ -58,6 +66,14 @@ const SAMPLE_LIVE_CONTEXT: ProjectUnderstandingData = {
 };
 
 const SAMPLE_DISCOVERY_DATA: RequirementDiscoveryData = {
+  projectScope: {
+    problemStatement: 'Farmers struggle to identify crop diseases quickly.',
+    expectedOutcome: 'Faster image-based disease identification.',
+    targetUsersSummary: 'Farmers and supporting agronomists.',
+    coreActivities: ['Upload crop photos', 'Review disease findings'],
+    explicitlyIncluded: ['Crop image upload'],
+    potentiallyOutOfScope: ['Automated drone capture'],
+  },
   discoveredRequirements: [
     {
       id: 'REQ-001',
@@ -88,20 +104,63 @@ const SAMPLE_DISCOVERY_DATA: RequirementDiscoveryData = {
       decisionNeeded: true,
       dependencies: ['REQ-001'],
       suggestedApproach: 'Confirm agronomist review process before launch.',
+      clarificationQuestion: 'Which agricultural knowledge source should be used?',
+    },
+    {
+      id: 'REQ-003',
+      title: 'Image format validation',
+      description: 'Validate uploaded photo format and file size before analysis.',
+      category: 'Image Intake',
+      requirementType: 'data',
+      status: 'inferred',
+      basis: 'inferred',
+      evidence: null,
+      reasoning: 'Derived from photo upload workflow; not explicitly stated.',
+      importance: 'medium',
+      decisionNeeded: true,
+      dependencies: ['REQ-001'],
+      suggestedApproach: null,
+      parentRequirementId: 'REQ-001',
     },
   ],
   discoverySummary: {
-    totalRequirements: 2,
+    totalRequirements: 3,
     confirmed: 1,
     unclear: 0,
+    inferred: 1,
     missing: 1,
+    ambiguities: 1,
+    contradictions: 1,
+    missingInformation: 1,
   },
   importantDecisions: ['Confirm crop species and agronomist review process.'],
+  missingInformation: [
+    {
+      id: 'MIS-001',
+      topic: 'Supported crop species',
+      whyItMatters: 'Determines model training scope.',
+      implementationImpact: 'Impacts dataset selection and accuracy targets.',
+      clarificationQuestion: 'Which crop species must be supported at launch?',
+      severity: 'high',
+    },
+  ],
+  ambiguities: [
+    {
+      id: 'AMB-001',
+      originalStatement: 'identify plant diseases',
+      statementVerified: true,
+      problemExplanation: 'Does not specify disease scope or confidence thresholds.',
+      possibleInterpretations: ['Top-1 guess', 'Ranked list with confidence'],
+      clarificationQuestion: 'How should uncertain predictions be shown?',
+      severity: 'medium',
+    },
+  ],
   dependencyInsights: [
     {
       fromId: 'REQ-002',
       toId: 'REQ-001',
       relationship: 'Advice validation depends on captured crop images.',
+      relationshipType: 'depends_on',
       isSuggested: true,
     },
   ],
@@ -250,7 +309,35 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
     expect(screen.getByText('Advice validation depends on captured crop images.')).toBeVisible();
     expect(screen.getByText('Instant diagnosis vs. expert review')).toBeVisible();
     expect(screen.getByText('Field image quality variability')).toBeVisible();
+    expect(screen.getByText('Project Scope Analysis')).toBeVisible();
+    expect(screen.getByText('Not Specified in Original Request')).toBeVisible();
+    expect(
+      screen.getByText(/require client confirmation before being excluded/i),
+    ).toBeVisible();
+    expect(screen.queryByText('Potentially Out of Scope')).not.toBeInTheDocument();
+    expect(screen.getByText('Supported crop species')).toBeVisible();
+    expect(screen.getByText('Detected Ambiguities')).toBeVisible();
+    expect(screen.getByText('Depends on')).toBeVisible();
     expect(discoverSpy).toHaveBeenCalledTimes(1);
+
+    // Expand requirement card to inspect evidence quote & rationale.
+    await user.click(screen.getByRole('button', { name: /REQ-001/i }));
+    expect(screen.getByText(/directly stated in client request/i)).toBeVisible();
+
+    // Filter by category and search input.
+    await user.selectOptions(screen.getByLabelText(/filter by category/i), 'Agronomy Content');
+    expect(
+      screen.getByRole('heading', { name: 'Treatment recommendation source' }),
+    ).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Leaf image upload' })).not.toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText(/filter by category/i), 'ALL');
+    await user.type(screen.getByLabelText(/search requirements/i), 'format');
+    expect(screen.getByRole('heading', { name: 'Image format validation' })).toBeVisible();
+    expect(
+      screen.queryByRole('heading', { name: 'Treatment recommendation source' }),
+    ).not.toBeInTheDocument();
+    await user.clear(screen.getByLabelText(/search requirements/i));
 
     // Switching to Preliminary preserves Stage 1 findings independently.
     await user.click(screen.getByRole('tab', { name: /preliminary \(stage 1\)/i }));
@@ -353,6 +440,422 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
       'Client confirmed pilot runs in Nashik.',
     );
     expect(screen.getByText(/your edits were preserved/i)).toBeVisible();
+  });
+
+  it('runs Phase 5 Evidence Verification, highlights exact quotes, and keeps user review separate', async () => {
+    const user = userEvent.setup();
+    const requestText =
+      'Build a platform where farmers can upload crop images and identify plant diseases using AI.';
+    const startOffset = requestText.indexOf('upload crop images');
+    const sampleReport: VerificationAuditReport = {
+      runId: 'run-test-1',
+      sourceFingerprint: computeSourceFingerprint(requestText),
+      verifiedAt: '2026-12-28T05:00:00.000Z',
+      sources: [
+        {
+          sourceId: 'SRC-001',
+          sourceType: 'original_client_request',
+          label: 'Original Client Request',
+          content: requestText,
+          fingerprint: computeSourceFingerprint(requestText),
+          provenance: 'client_original',
+          immutable: true,
+        },
+      ],
+      evidenceRecords: [
+        {
+          evidenceId: 'EVD-001',
+          sourceId: 'SRC-001',
+          exactQuote: 'upload crop images',
+          startOffset,
+          endOffset: startOffset + 'upload crop images'.length,
+          occurrenceCount: 1,
+          otherOccurrences: [],
+          evidenceType: 'explicit_quote',
+          requirementIds: ['REQ-001'],
+          verificationStatus: 'VERIFIED',
+        },
+      ],
+      requirementAudits: [
+        {
+          requirementId: 'REQ-001',
+          requirementTitle: 'Leaf image upload',
+          originalClassification: 'confirmed',
+          finalClassification: 'confirmed',
+          evidenceIds: ['EVD-001'],
+          sourceIds: ['SRC-001'],
+          evidenceRelationship: 'directly_supports',
+          verificationStatus: 'VERIFIED',
+          issueIds: [],
+          explanation: 'Exact quote verified against SRC-001.',
+          verifiedAt: '2026-12-28T05:00:00.000Z',
+        },
+        {
+          requirementId: 'REQ-002',
+          requirementTitle: 'Treatment recommendation source',
+          originalClassification: 'confirmed',
+          finalClassification: 'missing',
+          evidenceIds: [],
+          sourceIds: [],
+          evidenceRelationship: 'no_evidence_available',
+          verificationStatus: 'INVALID',
+          issueIds: ['ISS-001'],
+          explanation: 'Confirmed claim had no quote.',
+          verifiedAt: '2026-12-28T05:00:00.000Z',
+        },
+      ],
+      issues: [
+        {
+          issueId: 'ISS-001',
+          issueType: 'UNSUPPORTED_CONFIRMED_CLAIM',
+          severity: 'critical',
+          requirementId: 'REQ-002',
+          evidenceId: null,
+          sourceId: 'SRC-001',
+          message: 'Treatment recommendation source lacks supporting evidence.',
+          recommendedAction: 'Confirm source with the client.',
+        },
+      ],
+      summary: {
+        totalRequirementsChecked: 2,
+        verified: 1,
+        partiallyVerified: 0,
+        unverified: 0,
+        needsReview: 0,
+        invalid: 1,
+        classificationInconsistencies: 1,
+        unsupportedQuotations: 0,
+        missingEvidenceReferences: 1,
+        invalidSourcePositions: 0,
+        duplicateEvidenceCount: 0,
+        contradictoryEvidenceCount: 0,
+        overallStatus: 'INVALID',
+      },
+      isStale: false,
+    };
+
+    const verifyService: EvidenceVerificationClientService = {
+      verify: vi.fn().mockResolvedValue(sampleReport),
+    };
+
+    render(
+      <App
+        understandingService={makeLiveService()}
+        discoveryService={makeDiscoveryService()}
+        verificationService={verifyService}
+      />,
+    );
+
+    await user.type(screen.getByLabelText(/client project request/i), requestText);
+    await user.click(screen.getByRole('button', { name: /analyse request/i }));
+    await screen.findByRole('heading', {
+      name: 'AI-Powered Agricultural Disease Detection Platform',
+    });
+
+    await user.click(screen.getByRole('button', { name: /^run deep analysis$/i }));
+    await screen.findByRole('heading', { name: 'Leaf image upload' });
+
+    await user.click(screen.getByRole('button', { name: /^verify evidence$/i }));
+    expect(
+      await screen.findByText('UNSUPPORTED_CONFIRMED_CLAIM'),
+    ).toBeVisible();
+    expect(screen.getByText('Original Client Request (SRC-001)')).toBeVisible();
+
+    // Test 6: All 3 review decisions must NEVER overwrite deterministic INVALID verification badge.
+    await user.click(screen.getByRole('button', { name: /^reviewed$/i }));
+    expect(screen.getByText(/user note: reviewed/i)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /^accepted as inference$/i }));
+    expect(screen.getByText(/user note: accepted as inference/i)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /^requires client clarification$/i }));
+    expect(screen.getByText(/user note: requires client clarification/i)).toBeVisible();
+    expect(screen.getAllByText('Invalid').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('UNSUPPORTED_CONFIRMED_CLAIM')).toBeVisible();
+
+    // Test 8: Expand requirement traceability card to verify quote & offsets.
+    const verificationSection = screen.getByRole('region', {
+      name: /evidence verification & traceability/i,
+    });
+    await user.click(
+      within(verificationSection).getByRole('button', { name: /REQ-001.*Leaf image upload/i }),
+    );
+    expect(within(verificationSection).getByText(/offsets \[/i)).toBeVisible();
+    expect(
+      within(verificationSection).getByRole('button', { name: /highlight in request/i }),
+    ).toBeVisible();
+  });
+
+  it('Test 5 & 8: shows stale-report warning when sourceFingerprint mismatches and preserves Phase 3/4 on error', async () => {
+    const user = userEvent.setup();
+    const requestText =
+      'Build a platform where farmers can upload crop images and identify plant diseases using AI.';
+    const staleReport: VerificationAuditReport = {
+      runId: 'run-stale',
+      sourceFingerprint: 'fnv1a-0000000000000000-10', // intentionally mismatched
+      verifiedAt: '2026-12-28T05:00:00.000Z',
+      sources: [],
+      evidenceRecords: [],
+      requirementAudits: [],
+      issues: [],
+      summary: {
+        totalRequirementsChecked: 0,
+        verified: 0,
+        partiallyVerified: 0,
+        unverified: 0,
+        needsReview: 0,
+        invalid: 0,
+        classificationInconsistencies: 0,
+        unsupportedQuotations: 0,
+        missingEvidenceReferences: 0,
+        invalidSourcePositions: 0,
+        duplicateEvidenceCount: 0,
+        contradictoryEvidenceCount: 0,
+        overallStatus: 'UNVERIFIED',
+      },
+      isStale: false,
+    };
+
+    const verifyService: EvidenceVerificationClientService = {
+      verify: vi
+        .fn()
+        .mockRejectedValueOnce(new Error('Verification service temporarily unavailable.'))
+        .mockResolvedValueOnce(staleReport),
+    };
+
+    render(
+      <App
+        understandingService={makeLiveService()}
+        discoveryService={makeDiscoveryService()}
+        verificationService={verifyService}
+      />,
+    );
+
+    await user.type(screen.getByLabelText(/client project request/i), requestText);
+    await user.click(screen.getByRole('button', { name: /analyse request/i }));
+    await screen.findByRole('heading', {
+      name: 'AI-Powered Agricultural Disease Detection Platform',
+    });
+    await user.click(screen.getByRole('button', { name: /^run deep analysis$/i }));
+    await screen.findByRole('heading', { name: 'Leaf image upload' });
+
+    // Error state preserves Phase 3 & Phase 4 results intact.
+    await user.click(screen.getByRole('button', { name: /^verify evidence$/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Verification service temporarily unavailable.',
+    );
+    expect(
+      screen.getByRole('heading', { name: 'AI-Powered Agricultural Disease Detection Platform' }),
+    ).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Leaf image upload' })).toBeVisible();
+
+    // Retry returns mismatched fingerprint -> UI automatically marks report stale.
+    await user.click(screen.getByRole('button', { name: /^verify evidence$/i }));
+    expect(await screen.findByText(/this verification report is stale/i)).toBeVisible();
+    expect(screen.getByRole('button', { name: /re-verify now/i })).toBeVisible();
+  });
+
+  it('runs Phase 6 Requirement Refinement, supports manual edit, approval workflow, and duplicate review', async () => {
+    const user = userEvent.setup();
+    const requestText =
+      'Build a platform where farmers can upload crop images and identify plant diseases using AI.';
+    const sourceFp = computeSourceFingerprint(requestText);
+    const verificationReport: VerificationAuditReport = {
+      runId: 'run-p6',
+      sourceFingerprint: sourceFp,
+      verifiedAt: '2026-12-28T05:00:00.000Z',
+      sources: [],
+      evidenceRecords: [],
+      requirementAudits: [],
+      issues: [],
+      summary: {
+        totalRequirementsChecked: 1,
+        verified: 1,
+        partiallyVerified: 0,
+        unverified: 0,
+        needsReview: 0,
+        invalid: 0,
+        classificationInconsistencies: 0,
+        unsupportedQuotations: 0,
+        missingEvidenceReferences: 0,
+        invalidSourcePositions: 0,
+        duplicateEvidenceCount: 0,
+        contradictoryEvidenceCount: 0,
+        overallStatus: 'VERIFIED',
+      },
+      isStale: false,
+    };
+    const refinementReport: RequirementRefinementReport = {
+      runId: 'run-p6',
+      sourceFingerprint: sourceFp,
+      verificationFingerprint: computeSourceFingerprint(`${sourceFp}:1:1:0`),
+      refinedRequirements: [
+        {
+          id: 'REF-001',
+          originalRequirementId: 'REQ-001',
+          title: 'Leaf image upload',
+          refinedTitle: 'Crop Leaf Image Upload',
+          originalDescription: 'Allow farmers to upload crop images for analysis.',
+          refinedDescription: 'Allow farmers to upload crop leaf images using a supported file flow.',
+          requirementCategory: 'Image Intake',
+          requirementType: 'functional',
+          additionalDimensions: ['data'],
+          originalClassification: 'confirmed',
+          refinementStatus: 'refined',
+          evidenceStatus: 'VERIFIED',
+          qualityAssessment: {
+            clarity: { score: 4, explanation: 'Clear action.' },
+            completeness: { score: 3, explanation: 'Format limits missing.' },
+            consistency: { score: 5, explanation: 'Consistent.' },
+            testability: { score: 4, explanation: 'Testable flow.' },
+            feasibility: { score: 4, explanation: 'Standard upload.' },
+            traceability: { score: 5, explanation: 'Linked to SRC-001.' },
+            atomicity: { score: 5, explanation: 'Single behavior.' },
+            unambiguity: { score: 4, explanation: 'Clear.' },
+          },
+          qualityIssues: [{ code: 'INCOMPLETE', message: 'Image formats not specified.' }],
+          atomicityStatus: 'atomic',
+          parentRequirementId: null,
+          duplicateCandidates: ['DUP-001'],
+          dependencies: [],
+          clarificationNeeded: true,
+          clarificationQuestion: 'Which image file formats should be accepted?',
+          clarificationWhyItMatters: 'Determines validation rules.',
+          implementationImpact: 'Upload component validation.',
+          proposedAcceptanceCriteria: [
+            {
+              id: 'AC-REQ-001-1',
+              statement: 'Farmers can select and upload a crop photo.',
+              status: 'proposed',
+              requiresClientApproval: true,
+              basisNote: 'Requires format confirmation.',
+            },
+          ],
+          evidenceIds: ['EVD-001'],
+          sourceIds: ['SRC-001'],
+          refinementRationale: 'Clarified upload workflow without inventing format limits.',
+          requiresClientApproval: true,
+        },
+      ],
+      duplicateCandidates: [
+        {
+          id: 'DUP-001',
+          requirementIdA: 'REQ-001',
+          requirementIdB: 'REQ-002',
+          overlapExplanation: 'Potential overlap on image intake.',
+          scopeComparison: 'REQ-001 is upload; REQ-002 is treatment source.',
+          suggestedAction: 'retain_separately',
+          detectionMethod: 'ai_semantic',
+        },
+      ],
+      conflicts: [],
+      summary: {
+        totalAssessed: 1,
+        needingRefinement: 1,
+        readyForReview: 1,
+        potentialDuplicates: 1,
+        compoundRequirements: 0,
+        requiringClarification: 1,
+        withAcceptanceCriteria: 1,
+        conflictsDetected: 0,
+        qualityAverages: {
+          clarity: 4,
+          completeness: 3,
+          consistency: 5,
+          testability: 4,
+          feasibility: 4,
+          traceability: 5,
+        },
+      },
+      warnings: [],
+      meta: {
+        analysisMode: 'essential',
+        provider: 'mock',
+        model: 'gemini-helium',
+        promptVersion: '1.0.0',
+        refinedAt: '2026-12-28T05:10:00.000Z',
+        invalidIdsRemoved: 0,
+        deterministicDuplicatesAdded: 0,
+      },
+      isStale: false,
+    };
+
+    const verificationService: EvidenceVerificationClientService = {
+      verify: vi.fn().mockResolvedValue(verificationReport),
+    };
+    const refinementService: RequirementRefinementClientService = {
+      refine: vi.fn().mockResolvedValue(refinementReport),
+    };
+
+    render(
+      <App
+        understandingService={makeLiveService()}
+        discoveryService={makeDiscoveryService()}
+        verificationService={verificationService}
+        refinementService={refinementService}
+      />,
+    );
+
+    await user.type(screen.getByLabelText(/client project request/i), requestText);
+    await user.click(screen.getByRole('button', { name: /analyse request/i }));
+    await screen.findByRole('heading', {
+      name: 'AI-Powered Agricultural Disease Detection Platform',
+    });
+    await user.click(screen.getByRole('button', { name: /^run deep analysis$/i }));
+    await screen.findByRole('heading', { name: 'Leaf image upload' });
+    await user.click(screen.getByRole('button', { name: /^verify evidence$/i }));
+    await screen.findByText(/original client request \(src-001\)/i);
+
+    await user.click(screen.getByRole('button', { name: /^run refinement$/i }));
+    const refinementSection = await screen.findByRole('region', {
+      name: /requirement classification & refinement/i,
+    });
+    expect(within(refinementSection).getByText('Crop Leaf Image Upload')).toBeVisible();
+
+    // Expand requirement, verify proposed criterion label, edit wording, and approve.
+    await within(refinementSection)
+      .getByRole('button', { name: /REQ-001.*Crop Leaf Image Upload/i })
+      .click();
+    expect(
+      within(refinementSection).getByText('Proposed – Requires Client Approval'),
+    ).toBeVisible();
+
+    await user.click(within(refinementSection).getByRole('button', { name: /edit wording/i }));
+    const editBox = within(refinementSection).getByLabelText(
+      /edit refined wording for REQ-001/i,
+    );
+    await user.clear(editBox);
+    await user.type(editBox, 'Farmers can upload JPEG or PNG photos after client approval.');
+    await user.click(within(refinementSection).getByRole('button', { name: /save edit/i }));
+
+    expect(
+      within(refinementSection).getByText(
+        'Farmers can upload JPEG or PNG photos after client approval.',
+      ),
+    ).toBeVisible();
+    // Original AI suggestion remains preserved underneath user edit!
+    expect(
+      within(refinementSection).getByText(/ai suggestion preserved:/i),
+    ).toBeVisible();
+
+    await user.click(within(refinementSection).getByRole('button', { name: /^approved$/i }));
+    await user.click(within(refinementSection).getByRole('button', { name: /keep separate/i }));
+    expect(
+      within(refinementSection).getByText(/decision: keep separate/i),
+    ).toBeVisible();
+
+    // Test 6: Quality score explanations are visibly rendered (not tooltip-only).
+    expect(within(refinementSection).getByText('Clear action.')).toBeVisible();
+    expect(within(refinementSection).getByText('Format limits missing.')).toBeVisible();
+
+    // Test 8: Re-running refinement must NOT overwrite user edits or approvals.
+    await user.click(
+      within(refinementSection).getByRole('button', { name: /re-run refinement/i }),
+    );
+    expect(
+      await within(refinementSection).findByText(
+        'Farmers can upload JPEG or PNG photos after client approval.',
+      ),
+    ).toBeVisible();
+    expect(within(refinementSection).getAllByText('Approved').length).toBeGreaterThanOrEqual(2);
   });
 
   it('shows API error message when project understanding fails', async () => {

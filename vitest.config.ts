@@ -13,6 +13,7 @@ export default defineConfig({
     include: [
       'apps/api/test/**/*.test.ts',
       'apps/web/src/**/*.test.{ts,tsx}',
+      'packages/*/test/**/*.test.ts',
       'tests/**/*.test.ts',
     ],
     clearMocks: true,

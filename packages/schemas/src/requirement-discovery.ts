@@ -6,6 +6,10 @@ import type {
   DiscoveryStatus,
   DiscoverySummary,
   FindingSeverity,
+  MissingInformationItem,
+  ProjectScopeSummary,
+  RelationshipType,
+  RequirementAmbiguity,
   RequirementContradiction,
   RequirementDiscoveryData,
   RequirementDiscoveryMeta,
@@ -26,16 +30,23 @@ import {
 export const requirementTypeSchema = z.enum([
   'functional',
   'non_functional',
+  'user_stakeholder',
+  'business',
+  'technical',
+  'data',
   'constraint',
   'content',
   'integration',
   'operational',
+  'security_privacy',
+  'performance_scalability',
   'responsibility',
 ]) satisfies z.ZodType<RequirementType>;
 
 export const discoveryStatusSchema = z.enum([
   'confirmed',
   'unclear',
+  'inferred',
   'missing',
 ]) satisfies z.ZodType<DiscoveryStatus>;
 
@@ -56,6 +67,42 @@ export const findingSeveritySchema = z.enum([
   'medium',
   'low',
 ]) satisfies z.ZodType<FindingSeverity>;
+
+export const relationshipTypeSchema = z.enum([
+  'depends_on',
+  'requires',
+  'blocks',
+  'conflicts_with',
+  'supports',
+]) satisfies z.ZodType<RelationshipType>;
+
+export const projectScopeSummarySchema = z.object({
+  problemStatement: z.string().min(1).max(600),
+  expectedOutcome: z.string().min(1).max(600),
+  targetUsersSummary: z.string().min(1).max(400),
+  coreActivities: z.array(z.string().min(1).max(200)).max(20),
+  explicitlyIncluded: z.array(z.string().min(1).max(250)).max(25),
+  potentiallyOutOfScope: z.array(z.string().min(1).max(250)).max(20),
+}) satisfies z.ZodType<ProjectScopeSummary>;
+
+export const missingInformationItemSchema = z.object({
+  id: z.string().min(1).max(80),
+  topic: z.string().min(1).max(200),
+  whyItMatters: z.string().min(1).max(500),
+  implementationImpact: z.string().min(1).max(500),
+  clarificationQuestion: z.string().min(1).max(500),
+  severity: findingSeveritySchema,
+}) satisfies z.ZodType<MissingInformationItem>;
+
+export const requirementAmbiguitySchema = z.object({
+  id: z.string().min(1).max(80),
+  originalStatement: z.string().min(1).max(600),
+  statementVerified: z.boolean().default(true),
+  problemExplanation: z.string().min(1).max(600),
+  possibleInterpretations: z.array(z.string().min(1).max(300)).max(8),
+  clarificationQuestion: z.string().min(1).max(500),
+  severity: findingSeveritySchema,
+}) satisfies z.ZodType<RequirementAmbiguity>;
 
 export const requirementEvidenceSchema = z.object({
   quote: z.string().min(1).max(600),
@@ -96,12 +143,16 @@ export const discoveredRequirementSchema = z.object({
   decisionNeeded: z.boolean(),
   dependencies: z.array(z.string().min(1).max(80)).max(15),
   suggestedApproach: z.string().max(400).nullable(),
+  parentRequirementId: z.string().min(1).max(80).nullable().optional(),
+  associatedAmbiguity: z.string().max(500).nullable().optional(),
+  clarificationQuestion: z.string().max(500).nullable().optional(),
 }) satisfies z.ZodType<DiscoveredRequirement>;
 
 export const dependencyInsightSchema = z.object({
   fromId: z.string().min(1).max(80),
   toId: z.string().min(1).max(80),
   relationship: z.string().min(1).max(400),
+  relationshipType: relationshipTypeSchema.optional(),
   isSuggested: z.boolean(),
 }) satisfies z.ZodType<DependencyInsight>;
 
@@ -109,7 +160,11 @@ export const discoverySummarySchema = z.object({
   totalRequirements: z.number().int().min(0),
   confirmed: z.number().int().min(0),
   unclear: z.number().int().min(0),
+  inferred: z.number().int().min(0).optional(),
   missing: z.number().int().min(0),
+  ambiguities: z.number().int().min(0).optional(),
+  contradictions: z.number().int().min(0).optional(),
+  missingInformation: z.number().int().min(0).optional(),
 }) satisfies z.ZodType<DiscoverySummary>;
 
 export const requirementDiscoveryRequestSchema = z.object({
@@ -131,8 +186,11 @@ export const requirementDiscoveryRequestSchema = z.object({
 }) satisfies z.ZodType<RequirementDiscoveryRequest>;
 
 export const rawRequirementDiscoveryOutputSchema = z.object({
+  projectScope: projectScopeSummarySchema.optional(),
   discoveredRequirements: z.array(discoveredRequirementSchema).max(40),
   importantDecisions: z.array(z.string().min(1).max(400)).max(20),
+  missingInformation: z.array(missingInformationItemSchema).max(25).optional(),
+  ambiguities: z.array(requirementAmbiguitySchema).max(25).optional(),
   dependencyInsights: z.array(dependencyInsightSchema).max(30),
   contradictions: z.array(requirementContradictionSchema).max(20).optional(),
   risksAndConstraints: z.array(riskOrConstraintSchema).max(25).optional(),
@@ -150,9 +208,12 @@ export const requirementDiscoveryMetaSchema = z.object({
 }) satisfies z.ZodType<RequirementDiscoveryMeta>;
 
 export const requirementDiscoveryDataSchema = z.object({
+  projectScope: projectScopeSummarySchema.optional(),
   discoveredRequirements: z.array(discoveredRequirementSchema),
   discoverySummary: discoverySummarySchema,
   importantDecisions: z.array(z.string()),
+  missingInformation: z.array(missingInformationItemSchema).optional(),
+  ambiguities: z.array(requirementAmbiguitySchema).optional(),
   dependencyInsights: z.array(dependencyInsightSchema),
   contradictions: z.array(requirementContradictionSchema).optional(),
   risksAndConstraints: z.array(riskOrConstraintSchema).optional(),
