@@ -1,9 +1,19 @@
 import type {
   ApprovalStatus,
+  BriefApprovalStatus,
+  BriefSectionEdit,
+  DependencyApproval,
+  DependencyApprovalStatus,
   DuplicateReviewAction,
+  MoSCoWCategory,
+  PriorityApproval,
+  PriorityApprovalStatus,
   ProjectUnderstandingData,
   RequirementDiscoveryData,
+  RequirementPrioritisationReport,
+  RequirementPriority,
   RequirementRefinementReport,
+  StructuredProjectBrief,
   TwoStageStatus,
   UserReviewDecision,
   VerificationAuditReport,
@@ -16,10 +26,18 @@ import {
   liveEvidenceVerificationService,
 } from '@/services/evidence-verification-service';
 import {
+  liveRequirementPrioritisationService,
+  type RequirementPrioritisationClientService,
+} from '@/services/requirement-prioritisation-service';
+import {
   liveRequirementRefinementService,
   type RequirementRefinementClientService,
 } from '@/services/requirement-refinement-service';
 import { mockAnalysisService } from '@/services/mock-analysis-service';
+import {
+  liveProjectBriefService,
+  type ProjectBriefClientService,
+} from '@/services/project-brief-service';
 import {
   liveProjectUnderstandingService,
   type ProjectUnderstandingService,
@@ -54,6 +72,8 @@ export interface UseWorkspaceOptions {
   discoveryService?: RequirementDiscoveryService;
   verificationService?: EvidenceVerificationClientService;
   refinementService?: RequirementRefinementClientService;
+  prioritisationService?: RequirementPrioritisationClientService;
+  briefService?: ProjectBriefClientService;
   mockService?: AnalysisService;
 }
 
@@ -66,6 +86,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   const discoveryService = options.discoveryService ?? liveRequirementDiscoveryService;
   const verificationService = options.verificationService ?? liveEvidenceVerificationService;
   const refinementService = options.refinementService ?? liveRequirementRefinementService;
+  const prioritisationService =
+    options.prioritisationService ?? liveRequirementPrioritisationService;
+  const briefService = options.briefService ?? liveProjectBriefService;
   const mockService = options.mockService ?? mockAnalysisService;
 
   const [activeSection, setActiveSection] = useState<WorkspaceSection>('analyze');
@@ -108,6 +131,27 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     Record<string, DuplicateReviewAction>
   >({});
   const refinementInFlightRef = useRef(false);
+
+  // Phase 7 prioritisation & dependency analysis state + separate human overrides
+  const [prioritisationReport, setPrioritisationReport] =
+    useState<RequirementPrioritisationReport | null>(null);
+  const [isPrioritising, setIsPrioritising] = useState(false);
+  const [prioritisationError, setPrioritisationError] = useState<string | null>(null);
+  const [priorityApprovals, setPriorityApprovals] = useState<Record<string, PriorityApproval>>({});
+  const [dependencyApprovals, setDependencyApprovals] = useState<
+    Record<string, DependencyApproval>
+  >({});
+  const [sequenceAccepted, setSequenceAccepted] = useState(false);
+  const prioritisationInFlightRef = useRef(false);
+
+  // Phase 8 structured project brief state + separate user edits & approval status
+  const [briefReport, setBriefReport] = useState<StructuredProjectBrief | null>(null);
+  const [isGeneratingBrief, setIsGeneratingBrief] = useState(false);
+  const [briefError, setBriefError] = useState<string | null>(null);
+  const [briefEdits, setBriefEdits] = useState<Record<string, BriefSectionEdit>>({});
+  const [removedBriefSections, setRemovedBriefSections] = useState<Record<string, boolean>>({});
+  const [briefApprovalStatus, setBriefApprovalStatus] = useState<BriefApprovalStatus>('draft');
+  const briefInFlightRef = useRef(false);
 
   const discoveryInFlightRef = useRef(false);
   const activeRunIdRef = useRef<string | null>(null);
@@ -258,6 +302,247 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     return refinementReport;
   }, [effectiveVerificationReport, liveContext, refinementReport]);
 
+  const setPriorityApproval = useCallback(
+    (
+      requirementId: string,
+      patch: {
+        status: PriorityApprovalStatus;
+        selectedPriority?: RequirementPriority;
+        selectedMoSCoW?: MoSCoWCategory;
+        rationale?: string;
+      },
+    ) => {
+      setPriorityApprovals((current) => ({
+        ...current,
+        [requirementId]: {
+          requirementId,
+          ...current[requirementId],
+          ...patch,
+          updatedAt: new Date().toISOString(),
+        },
+      }));
+    },
+    [],
+  );
+
+  const setDependencyApproval = useCallback(
+    (dependencyId: string, status: DependencyApprovalStatus, rationale?: string) => {
+      setDependencyApprovals((current) => ({
+        ...current,
+        [dependencyId]: {
+          dependencyId,
+          status,
+          rationale,
+          updatedAt: new Date().toISOString(),
+        },
+      }));
+    },
+    [],
+  );
+
+  const runRequirementPrioritisation = useCallback(async () => {
+    if (
+      !liveContext ||
+      !liveDiscovery ||
+      !effectiveVerificationReport ||
+      !effectiveRefinementReport ||
+      prioritisationInFlightRef.current
+    ) {
+      return;
+    }
+
+    prioritisationInFlightRef.current = true;
+    setIsPrioritising(true);
+    setPrioritisationError(null);
+
+    try {
+      const report = await prioritisationService.prioritise({
+        originalRequest: liveContext.originalRequest,
+        projectContext: liveContext.data.projectContext,
+        discoveryData: liveDiscovery,
+        verificationReport: effectiveVerificationReport,
+        refinementReport: effectiveRefinementReport,
+        analysisMode: liveContext.data.meta.analysisMode,
+        runId: activeRunIdRef.current ?? undefined,
+      });
+      setPrioritisationReport(report);
+    } catch (err) {
+      setPrioritisationError(
+        err instanceof Error ? err.message : 'Unable to prioritise project requirements.',
+      );
+    } finally {
+      prioritisationInFlightRef.current = false;
+      setIsPrioritising(false);
+    }
+  }, [
+    effectiveRefinementReport,
+    effectiveVerificationReport,
+    liveContext,
+    liveDiscovery,
+    prioritisationService,
+  ]);
+
+  const effectivePrioritisationReport = useMemo<RequirementPrioritisationReport | null>(() => {
+    if (
+      !prioritisationReport ||
+      !liveContext ||
+      !effectiveVerificationReport ||
+      !effectiveRefinementReport
+    ) {
+      return prioritisationReport;
+    }
+    const currentSourceFp = computeSourceFingerprint(liveContext.originalRequest);
+    const currentRefinementFp = computeSourceFingerprint(
+      `${effectiveRefinementReport.sourceFingerprint}:${effectiveRefinementReport.summary.totalAssessed}:${effectiveRefinementReport.meta.refinedAt}`,
+    );
+    if (
+      prioritisationReport.sourceFingerprint !== currentSourceFp ||
+      prioritisationReport.verificationFingerprint !== effectiveVerificationReport.sourceFingerprint ||
+      prioritisationReport.refinementFingerprint !== currentRefinementFp
+    ) {
+      return { ...prioritisationReport, isStale: true };
+    }
+    return prioritisationReport;
+  }, [effectiveRefinementReport, effectiveVerificationReport, liveContext, prioritisationReport]);
+
+  const updateBriefSectionEdit = useCallback(
+    (sectionKey: string, patch: Partial<Omit<BriefSectionEdit, 'updatedAt'>>) => {
+      setBriefEdits((current) => ({
+        ...current,
+        [sectionKey]: {
+          ...current[sectionKey],
+          ...patch,
+          updatedAt: new Date().toISOString(),
+        },
+      }));
+    },
+    [],
+  );
+
+  const restoreBriefSection = useCallback((sectionKey: string) => {
+    setBriefEdits((current) => {
+      const next = { ...current };
+      delete next[sectionKey];
+      return next;
+    });
+  }, []);
+
+  const toggleRemoveBriefSection = useCallback((sectionKey: string) => {
+    setRemovedBriefSections((current) => ({
+      ...current,
+      [sectionKey]: !current[sectionKey],
+    }));
+  }, []);
+
+  const runGenerateProjectBrief = useCallback(async () => {
+    if (
+      !liveContext ||
+      !liveDiscovery ||
+      !effectiveVerificationReport ||
+      !effectiveRefinementReport ||
+      !effectivePrioritisationReport ||
+      briefInFlightRef.current
+    ) {
+      return;
+    }
+
+    briefInFlightRef.current = true;
+    setIsGeneratingBrief(true);
+    setBriefError(null);
+
+    try {
+      const report = await briefService.generate({
+        originalRequest: liveContext.originalRequest,
+        projectContext: liveContext.data.projectContext,
+        discoveryData: liveDiscovery,
+        verificationReport: effectiveVerificationReport,
+        refinementReport: effectiveRefinementReport,
+        prioritisationReport: effectivePrioritisationReport,
+        approvalOverrides:
+          Object.keys(refinementApprovals).length > 0 ? refinementApprovals : undefined,
+        analysisMode: liveContext.data.meta.analysisMode,
+        runId: activeRunIdRef.current ?? undefined,
+      });
+      setBriefReport(report);
+      // Preserve briefEdits across regenerations; never silently auto-approve.
+      setBriefApprovalStatus((current) => (current === 'approved' ? 'needs_review' : current));
+    } catch (err) {
+      setBriefError(
+        err instanceof Error ? err.message : 'Unable to generate structured project brief.',
+      );
+    } finally {
+      briefInFlightRef.current = false;
+      setIsGeneratingBrief(false);
+    }
+  }, [
+    briefService,
+    effectivePrioritisationReport,
+    effectiveRefinementReport,
+    effectiveVerificationReport,
+    liveContext,
+    liveDiscovery,
+    refinementApprovals,
+  ]);
+
+  const effectiveBriefReport = useMemo<StructuredProjectBrief | null>(() => {
+    if (!briefReport || !liveContext) return briefReport;
+
+    const staleReasons: string[] = [];
+    if (briefReport.sourceFingerprint !== computeSourceFingerprint(liveContext.originalRequest)) {
+      staleReasons.push('Original client request changed.');
+    }
+    if (
+      briefReport.contextFingerprint !==
+      computeSourceFingerprint(JSON.stringify(liveContext.data.projectContext))
+    ) {
+      staleReasons.push('Phase 3 project context changed.');
+    }
+    if (
+      liveDiscovery &&
+      briefReport.discoveryFingerprint !== computeSourceFingerprint(JSON.stringify(liveDiscovery))
+    ) {
+      staleReasons.push('Phase 4 requirement discovery changed.');
+    }
+    if (
+      effectiveVerificationReport &&
+      briefReport.verificationFingerprint !==
+        computeSourceFingerprint(JSON.stringify(effectiveVerificationReport))
+    ) {
+      staleReasons.push('Phase 5 evidence verification changed.');
+    }
+    if (
+      effectiveRefinementReport &&
+      briefReport.refinementFingerprint !==
+        computeSourceFingerprint(JSON.stringify(effectiveRefinementReport))
+    ) {
+      staleReasons.push('Phase 6 requirement refinement changed.');
+    }
+    if (
+      effectivePrioritisationReport &&
+      briefReport.prioritisationFingerprint !==
+        computeSourceFingerprint(JSON.stringify(effectivePrioritisationReport))
+    ) {
+      staleReasons.push('Phase 7 prioritisation & dependency analysis changed.');
+    }
+
+    if (staleReasons.length > 0) {
+      return {
+        ...briefReport,
+        isStale: true,
+        staleReasons,
+      };
+    }
+
+    return briefReport;
+  }, [
+    briefReport,
+    effectivePrioritisationReport,
+    effectiveRefinementReport,
+    effectiveVerificationReport,
+    liveContext,
+    liveDiscovery,
+  ]);
+
   const runAnalysis = useCallback(
     async (requestOverride?: string, modeOverride?: AnalysisMode) => {
       if (inFlightRef.current) return;
@@ -301,6 +586,16 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         setRefinementApprovals({});
         setRefinementEdits({});
         setDuplicateDecisions({});
+        setPrioritisationReport(null);
+        setPrioritisationError(null);
+        setPriorityApprovals({});
+        setDependencyApprovals({});
+        setSequenceAccepted(false);
+        setBriefReport(null);
+        setBriefError(null);
+        setBriefEdits({});
+        setRemovedBriefSections({});
+        setBriefApprovalStatus('draft');
         setStageStatus('stage1_complete');
         // Clear any previous demo preview so live context never shows stale mock counts.
         setSourceAnalysis(null);
@@ -402,6 +697,16 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       setRefinementApprovals({});
       setRefinementEdits({});
       setDuplicateDecisions({});
+      setPrioritisationReport(null);
+      setPrioritisationError(null);
+      setPriorityApprovals({});
+      setDependencyApprovals({});
+      setSequenceAccepted(false);
+      setBriefReport(null);
+      setBriefError(null);
+      setBriefEdits({});
+      setRemovedBriefSections({});
+      setBriefApprovalStatus('draft');
       setStageStatus('stage2_complete');
 
       // Preserve all user edits made while Stage 2 was running and surface non-destructive notices.
@@ -600,6 +905,27 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     setRefinementEdit,
     setDuplicateDecision,
     runRequirementRefinement,
+    prioritisationReport: effectivePrioritisationReport,
+    isPrioritising,
+    prioritisationError,
+    priorityApprovals,
+    dependencyApprovals,
+    sequenceAccepted,
+    setSequenceAccepted,
+    setPriorityApproval,
+    setDependencyApproval,
+    runRequirementPrioritisation,
+    briefReport: effectiveBriefReport,
+    isGeneratingBrief,
+    briefError,
+    briefEdits,
+    removedBriefSections,
+    briefApprovalStatus,
+    runGenerateProjectBrief,
+    updateBriefSectionEdit,
+    restoreBriefSection,
+    toggleRemoveBriefSection,
+    setBriefApprovalStatus,
     updateUserEdit,
     clearUserEdit,
     dismissDeepEditNotices,

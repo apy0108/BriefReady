@@ -1,18 +1,24 @@
 import {
   apiErrorResponseSchema,
+  generateProjectBriefResponseSchema,
   healthResponseSchema,
+  prioritiseRequirementsResponseSchema,
   projectUnderstandingResponseSchema,
   refineRequirementsResponseSchema,
   requirementDiscoveryResponseSchema,
   verifyEvidenceResponseSchema,
 } from '@briefready/schemas';
 import type {
+  GenerateProjectBriefRequest,
+  PrioritiseRequirementsRequest,
   ProjectUnderstandingData,
   ProjectUnderstandingRequest,
   RefineRequirementsRequest,
   RequirementDiscoveryData,
   RequirementDiscoveryRequest,
+  RequirementPrioritisationReport,
   RequirementRefinementReport,
+  StructuredProjectBrief,
   VerificationAuditReport,
   VerifyEvidenceRequest,
 } from '@briefready/shared-types';
@@ -524,6 +530,200 @@ export function createApiClient(options: ApiClientOptions = {}) {
     return parsed.data.data;
   }
 
+  async function prioritiseRequirements(
+    request: PrioritiseRequirementsRequest,
+    externalSignal?: AbortSignal,
+  ): Promise<RequirementPrioritisationReport> {
+    const timeoutController = new AbortController();
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      timeoutController.abort();
+    }, deepRequestTimeoutMs);
+
+    const onExternalAbort = () => timeoutController.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        clearTimeout(timeoutId);
+        timeoutController.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
+    let response: Response;
+    try {
+      response = await fetchFn(`${baseUrl}/api/v1/analyses/prioritise-requirements`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(request),
+        signal: timeoutController.signal,
+      });
+    } catch (error) {
+      if (timedOut) {
+        throw new ApiClientError(
+          'The prioritisation request exceeded its time limit.',
+          'LLM_TIMEOUT',
+          504,
+        );
+      }
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw error;
+      }
+      throw new ApiClientError(
+        'Unable to reach the BriefReady API. Check that the backend server is running.',
+        'NETWORK_ERROR',
+        0,
+      );
+    } finally {
+      clearTimeout(timeoutId);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+    }
+
+    let json: unknown;
+    try {
+      json = await response.json();
+    } catch {
+      throw new ApiClientError(
+        `API returned a non-JSON response (status ${response.status}).`,
+        'INVALID_RESPONSE',
+        response.status,
+      );
+    }
+
+    if (!response.ok) {
+      const errorParsed = apiErrorResponseSchema.safeParse(json);
+      if (errorParsed.success) {
+        const { code, statusCode, message } = errorParsed.data.error;
+        throw new ApiClientError(
+          getFriendlyErrorMessage(code, statusCode, message),
+          code,
+          statusCode,
+        );
+      }
+      throw new ApiClientError(
+        getFriendlyErrorMessage(
+          'API_ERROR',
+          response.status,
+          `Request failed with status ${response.status}.`,
+        ),
+        'API_ERROR',
+        response.status,
+      );
+    }
+
+    const parsed = prioritiseRequirementsResponseSchema.safeParse(json);
+    if (!parsed.success) {
+      throw new ApiClientError(
+        'The prioritisation report did not match the expected schema.',
+        'INVALID_SCHEMA',
+        502,
+      );
+    }
+
+    return parsed.data.data;
+  }
+
+  async function generateProjectBrief(
+    request: GenerateProjectBriefRequest,
+    externalSignal?: AbortSignal,
+  ): Promise<StructuredProjectBrief> {
+    const timeoutController = new AbortController();
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      timeoutController.abort();
+    }, deepRequestTimeoutMs);
+
+    const onExternalAbort = () => timeoutController.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        clearTimeout(timeoutId);
+        timeoutController.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
+    let response: Response;
+    try {
+      response = await fetchFn(`${baseUrl}/api/v1/analyses/generate-project-brief`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(request),
+        signal: timeoutController.signal,
+      });
+    } catch (error) {
+      if (timedOut) {
+        throw new ApiClientError(
+          'Project brief generation exceeded its time limit.',
+          'LLM_TIMEOUT',
+          504,
+        );
+      }
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw error;
+      }
+      throw new ApiClientError(
+        'Unable to reach the BriefReady API. Check that the backend server is running.',
+        'NETWORK_ERROR',
+        0,
+      );
+    } finally {
+      clearTimeout(timeoutId);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+    }
+
+    let json: unknown;
+    try {
+      json = await response.json();
+    } catch {
+      throw new ApiClientError(
+        `API returned a non-JSON response (status ${response.status}).`,
+        'INVALID_RESPONSE',
+        response.status,
+      );
+    }
+
+    if (!response.ok) {
+      const errorParsed = apiErrorResponseSchema.safeParse(json);
+      if (errorParsed.success) {
+        const { code, statusCode, message } = errorParsed.data.error;
+        throw new ApiClientError(
+          getFriendlyErrorMessage(code, statusCode, message),
+          code,
+          statusCode,
+        );
+      }
+      throw new ApiClientError(
+        getFriendlyErrorMessage(
+          'API_ERROR',
+          response.status,
+          `Request failed with status ${response.status}.`,
+        ),
+        'API_ERROR',
+        response.status,
+      );
+    }
+
+    const parsed = generateProjectBriefResponseSchema.safeParse(json);
+    if (!parsed.success) {
+      throw new ApiClientError(
+        'The generated project brief did not match the expected schema.',
+        'INVALID_SCHEMA',
+        502,
+      );
+    }
+
+    return parsed.data.data;
+  }
+
   return {
     baseUrl,
     checkHealth,
@@ -531,6 +731,8 @@ export function createApiClient(options: ApiClientOptions = {}) {
     discoverRequirements,
     verifyEvidence,
     refineRequirements,
+    prioritiseRequirements,
+    generateProjectBrief,
   };
 }
 

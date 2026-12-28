@@ -9,8 +9,10 @@ import { DeliverablesPage } from '@/pages/DeliverablesPage';
 import { QuestionsPage } from '@/pages/QuestionsPage';
 import type { AnalysisService } from '@/services/analysis-service';
 import type { EvidenceVerificationClientService } from '@/services/evidence-verification-service';
+import type { ProjectBriefClientService } from '@/services/project-brief-service';
 import type { ProjectUnderstandingService } from '@/services/project-understanding-service';
 import type { RequirementDiscoveryService } from '@/services/requirement-discovery-service';
+import type { RequirementPrioritisationClientService } from '@/services/requirement-prioritisation-service';
 import type { RequirementRefinementClientService } from '@/services/requirement-refinement-service';
 
 export interface AppProps {
@@ -18,6 +20,8 @@ export interface AppProps {
   discoveryService?: RequirementDiscoveryService;
   verificationService?: EvidenceVerificationClientService;
   refinementService?: RequirementRefinementClientService;
+  prioritisationService?: RequirementPrioritisationClientService;
+  briefService?: ProjectBriefClientService;
   analysisService?: AnalysisService;
 }
 
@@ -26,6 +30,8 @@ export function App({
   discoveryService,
   verificationService,
   refinementService,
+  prioritisationService,
+  briefService,
   analysisService,
 }: AppProps) {
   const { health, recheck } = useBackendHealth();
@@ -34,6 +40,8 @@ export function App({
     discoveryService,
     verificationService,
     refinementService,
+    prioritisationService,
+    briefService,
     mockService: analysisService,
   });
 
@@ -91,6 +99,16 @@ export function App({
           onSetRefinementApproval={workspace.setRefinementApproval}
           onSetRefinementEdit={workspace.setRefinementEdit}
           onSetDuplicateDecision={workspace.setDuplicateDecision}
+          prioritisationReport={workspace.prioritisationReport}
+          isPrioritising={workspace.isPrioritising}
+          prioritisationError={workspace.prioritisationError}
+          priorityApprovals={workspace.priorityApprovals}
+          dependencyApprovals={workspace.dependencyApprovals}
+          sequenceAccepted={workspace.sequenceAccepted}
+          onRunPrioritisation={() => void workspace.runRequirementPrioritisation()}
+          onSetPriorityApproval={workspace.setPriorityApproval}
+          onSetDependencyApproval={workspace.setDependencyApproval}
+          onSetSequenceAccepted={workspace.setSequenceAccepted}
           analysis={workspace.sourceAnalysis}
           onNavigate={workspace.setActiveSection}
         />
@@ -98,6 +116,22 @@ export function App({
 
       {workspace.activeSection === 'brief' ? (
         <BriefPage
+          liveContext={workspace.liveContext}
+          liveDiscovery={workspace.liveDiscovery}
+          verificationReport={workspace.verificationReport}
+          refinementReport={workspace.refinementReport}
+          prioritisationReport={workspace.prioritisationReport}
+          briefReport={workspace.briefReport}
+          isGeneratingBrief={workspace.isGeneratingBrief}
+          briefError={workspace.briefError}
+          briefEdits={workspace.briefEdits}
+          removedBriefSections={workspace.removedBriefSections}
+          briefApprovalStatus={workspace.briefApprovalStatus}
+          onGenerateBrief={() => void workspace.runGenerateProjectBrief()}
+          onUpdateBriefSectionEdit={workspace.updateBriefSectionEdit}
+          onRestoreBriefSection={workspace.restoreBriefSection}
+          onToggleRemoveBriefSection={workspace.toggleRemoveBriefSection}
+          onSetBriefApprovalStatus={workspace.setBriefApprovalStatus}
           analysis={workspace.sourceAnalysis}
           brief={workspace.brief}
           onUpdateSection={workspace.updateBriefSection}

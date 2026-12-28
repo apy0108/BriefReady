@@ -3,7 +3,9 @@ import '@testing-library/jest-dom/vitest';
 import type {
   ProjectUnderstandingData,
   RequirementDiscoveryData,
+  RequirementPrioritisationReport,
   RequirementRefinementReport,
+  StructuredProjectBrief,
   VerificationAuditReport,
 } from '@briefready/shared-types';
 import { computeSourceFingerprint } from '@briefready/shared-utils';
@@ -13,7 +15,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { createMockAnalysisService } from '@/services/mock-analysis-service';
 import type { EvidenceVerificationClientService } from '@/services/evidence-verification-service';
+import type { RequirementPrioritisationClientService } from '@/services/requirement-prioritisation-service';
 import type { RequirementRefinementClientService } from '@/services/requirement-refinement-service';
+import type { ProjectBriefClientService } from '@/services/project-brief-service';
 import type { ProjectUnderstandingService } from '@/services/project-understanding-service';
 import type { RequirementDiscoveryService } from '@/services/requirement-discovery-service';
 
@@ -217,6 +221,7 @@ function makeLiveService(
 
 describe('BriefReady Phase 3 live project understanding workflow', () => {
   beforeEach(() => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -784,6 +789,301 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
     const refinementService: RequirementRefinementClientService = {
       refine: vi.fn().mockResolvedValue(refinementReport),
     };
+    const prioritisationReport: RequirementPrioritisationReport = {
+      runId: 'run-p6',
+      sourceFingerprint: sourceFp,
+      verificationFingerprint: sourceFp,
+      refinementFingerprint: computeSourceFingerprint(
+        `${sourceFp}:1:2026-12-28T05:10:00.000Z`,
+      ),
+      assessments: [
+        {
+          requirementId: 'REQ-001',
+          title: 'Crop Leaf Image Upload',
+          businessValue: { score: 5, explanation: 'Core workflow.' },
+          userImpact: { score: 5, explanation: 'Primary user need.' },
+          risk: { score: 3, explanation: 'Moderate.' },
+          urgency: { score: 5, explanation: 'First step.' },
+          effort: 'medium',
+          effortExplanation: 'Upload UI.',
+          priorityScore: 4.6,
+          scoreBreakdown: 'Weighted score 4.60/5 (BV: 5, UI: 5, R: 3, U: 5)',
+          priority: 'critical',
+          priorityRationale: 'Foundational capability.',
+          moscow: 'must_have',
+          moscowRationale: 'Required for core flow.',
+          evidenceConfidence: 'VERIFIED',
+          clarificationRequired: false,
+          recommendedStage: 'Foundation',
+          stageRationale: 'Must precede inference.',
+          isBlocked: false,
+          isIndependent: true,
+        },
+        {
+          requirementId: 'REQ-002',
+          title: 'Treatment recommendation source',
+          businessValue: { score: 4, explanation: 'Important.' },
+          userImpact: { score: 4, explanation: 'High value.' },
+          risk: { score: 5, explanation: 'Safety.' },
+          urgency: { score: 3, explanation: 'Follow-up.' },
+          effort: 'large',
+          effortExplanation: 'Needs source.',
+          priorityScore: 4.05,
+          scoreBreakdown: 'Weighted score 4.05/5',
+          priority: 'high',
+          priorityRationale: 'High impact.',
+          moscow: 'should_have',
+          moscowRationale: 'Needs client review.',
+          evidenceConfidence: 'UNVERIFIED',
+          clarificationRequired: true,
+          recommendedStage: 'Core Functionality',
+          stageRationale: 'Depends on upload.',
+          isBlocked: false,
+          isIndependent: false,
+        },
+      ],
+      dependencyGraph: {
+        nodes: [],
+        edges: [
+          {
+            id: 'DEP-001',
+            sourceId: 'REQ-002',
+            targetId: 'REQ-001',
+            relationshipType: 'depends_on',
+            explanation: 'Recommendations depend on uploaded images.',
+            evidenceBasis: 'Workflow.',
+            confidence: 'high',
+            origin: 'suggested',
+            requiresHumanConfirmation: true,
+          },
+        ],
+        cycles: [],
+        validationIssues: [],
+      },
+      implementationSequence: {
+        stages: [
+          {
+            order: 1,
+            stageName: 'Foundation',
+            description: 'Core base.',
+            items: [
+              {
+                requirementId: 'REQ-001',
+                title: 'Crop Leaf Image Upload',
+                priority: 'critical',
+                effort: 'medium',
+                stageName: 'Foundation',
+                reason: 'First step.',
+                prerequisites: [],
+                enables: ['REQ-002'],
+                isBlocked: false,
+                clarificationRequired: false,
+              },
+            ],
+          },
+        ],
+        orderedRequirementIds: ['REQ-001', 'REQ-002'],
+        note: 'Recommended sequence only.',
+      },
+      blockedRequirements: [],
+      independentRequirements: [
+        {
+          requirementId: 'REQ-001',
+          title: 'Crop Leaf Image Upload',
+          reason: 'No incoming blockers.',
+        },
+      ],
+      summary: {
+        totalRequirements: 2,
+        critical: 1,
+        high: 1,
+        medium: 0,
+        low: 0,
+        deferred: 0,
+        needsReview: 1,
+        blocked: 0,
+        independent: 1,
+        cyclesDetected: 0,
+        validationIssues: 0,
+      },
+      warnings: [],
+      meta: {
+        analysisMode: 'essential',
+        provider: 'mock',
+        model: 'gemini-helium',
+        promptVersion: '1.0.0',
+        generatedAt: '2026-12-28T06:00:00.000Z',
+        weightsUsed: { businessValue: 0.35, userImpact: 0.3, risk: 0.2, urgency: 0.15 },
+        invalidIdsRemoved: 0,
+        duplicatesRemoved: 0,
+      },
+      isStale: false,
+    };
+    const prioritisationService: RequirementPrioritisationClientService = {
+      prioritise: vi.fn().mockResolvedValue(prioritisationReport),
+    };
+
+    const briefReport: StructuredProjectBrief = {
+      briefId: 'BRIEF-TEST0001',
+      runId: 'run-p8-ui',
+      sourceFingerprint: computeSourceFingerprint(requestText),
+      contextFingerprint: computeSourceFingerprint(JSON.stringify(SAMPLE_LIVE_CONTEXT.projectContext)),
+      discoveryFingerprint: computeSourceFingerprint(JSON.stringify(SAMPLE_DISCOVERY_DATA)),
+      verificationFingerprint: computeSourceFingerprint(JSON.stringify(verificationReport)),
+      refinementFingerprint: computeSourceFingerprint(JSON.stringify(refinementReport)),
+      prioritisationFingerprint: computeSourceFingerprint(JSON.stringify(prioritisationReport)),
+      overview: {
+        projectName: 'AI-Powered Agricultural Disease Detection Platform',
+        projectType: 'AI-powered application',
+        domain: 'Agriculture',
+        description: 'Platform enabling farmers to upload crop images and detect diseases.',
+        primaryObjective: 'Help farmers identify plant diseases using crop images.',
+        intendedOutcome: 'Faster disease identification',
+        keyStakeholders: ['Agri experts'],
+        primaryUsers: ['Farmers'],
+      },
+      executiveSummary: {
+        title: 'Executive Summary — AI-Powered Agricultural Disease Detection Platform',
+        narrative: 'Executive summary grounded in verified Phases 3–7 findings.',
+        keyCapabilities: ['Crop Leaf Image Upload'],
+        importantUnresolvedDecisions: ['Confirm supported image formats'],
+        traceability: {
+          requirementIds: ['REQ-001', 'REQ-002'],
+          evidenceIds: ['EVD-001'],
+          sourceIds: ['SRC-001'],
+          basis: 'mixed',
+        },
+      },
+      businessObjectives: [
+        {
+          id: 'OBJ-001',
+          title: 'Accelerate disease detection',
+          description: 'Enable image-based checks for farmers.',
+          businessValue: 'Reduces diagnosis delay.',
+          relatedRequirementIds: ['REQ-001'],
+          evidenceBasis: 'explicit',
+          reviewStatus: 'confirmed',
+        },
+      ],
+      scope: {
+        inScope: [{ text: 'Crop Leaf Image Upload', requirementIds: ['REQ-001'] }],
+        outOfScope: [],
+        notYetDecided: [{ text: 'Treatment recommendation source (missing)', requirementIds: ['REQ-002'] }],
+      },
+      functionalRequirements: [
+        {
+          requirementId: 'REQ-001',
+          title: 'Crop Leaf Image Upload',
+          description: 'Farmers can upload crop leaf images for disease identification.',
+          category: 'Core',
+          priority: 'critical',
+          moscow: 'must_have',
+          evidenceClassification: 'confirmed',
+          verificationStatus: 'VERIFIED',
+          approvalStatus: 'approved',
+          dependencies: [],
+          acceptanceCriteria: [
+            {
+              statement: 'Uploaded image passes format validation.',
+              status: 'proposed',
+              requiresClientApproval: true,
+            },
+          ],
+          evidenceIds: ['EVD-001'],
+          sourceIds: ['SRC-001'],
+        },
+      ],
+      nonFunctionalRequirements: [],
+      usersAndStakeholders: [
+        {
+          name: 'Farmers',
+          roleType: 'primary_user',
+          responsibilities: 'Uploads crop images.',
+          basis: 'explicit',
+          evidence: 'farmers',
+        },
+      ],
+      userWorkflows: [],
+      technicalConsiderations: [
+        {
+          area: 'Technology Stack',
+          value: 'Undecided — not specified in original client request.',
+          status: 'undecided',
+          basisNote: 'Requires confirmation.',
+        },
+      ],
+      dependenciesAndConstraints: {
+        dependencies: [],
+        constraints: [],
+        note: 'Verified dependencies only.',
+      },
+      implementationPlan: {
+        stages: [
+          {
+            order: 1,
+            stageName: 'Foundation',
+            objective: 'Deliver core upload workflow.',
+            requirementIds: ['REQ-001'],
+            prerequisites: [],
+            blockers: [],
+            clarificationsRequired: [],
+          },
+        ],
+        note: 'No invented dates or effort estimates.',
+      },
+      assumptionsAndDecisions: {
+        confirmedInformation: ['REQ-001: Crop Leaf Image Upload'],
+        inferredAssumptions: [],
+        unresolvedDecisions: ['REQ-002: Treatment recommendation source (missing)'],
+        recommendations: ['Confirm image format limits with client.'],
+      },
+      risksAndMitigations: [
+        {
+          id: 'RSK-001',
+          title: 'Image quality variance',
+          description: 'Field photos may be blurry or poorly lit.',
+          severity: 'medium',
+          mitigationSuggestion: 'Display photo guidance before upload.',
+          relatedRequirementIds: ['REQ-001'],
+          evidenceBasis: 'inferred',
+          reviewStatus: 'needs_review',
+        },
+      ],
+      acceptanceCriteria: [
+        {
+          id: 'AC-001',
+          requirementId: 'REQ-001',
+          description: 'Uploaded image passes format validation.',
+          status: 'proposed',
+          requiresClientApproval: true,
+          basisNote: 'Proposed for review.',
+        },
+      ],
+      summary: {
+        sectionCount: 14,
+        totalRequirements: 2,
+        criticalAndHighCount: 1,
+        unresolvedDecisionsCount: 1,
+        itemsRequiringApproval: 1,
+      },
+      warnings: [],
+      meta: {
+        analysisMode: 'essential',
+        provider: 'mock',
+        model: 'gemini-helium',
+        promptVersion: '1.0.0',
+        generatedAt: '2026-12-28T06:10:00.000Z',
+        invalidReferencesRemoved: 0,
+        duplicatesRemoved: 0,
+      },
+      isStale: false,
+      staleReasons: [],
+    };
+
+    const briefSpy = vi.fn().mockResolvedValue(briefReport);
+    const briefService: ProjectBriefClientService = {
+      generate: briefSpy,
+    };
 
     render(
       <App
@@ -791,6 +1091,8 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
         discoveryService={makeDiscoveryService()}
         verificationService={verificationService}
         refinementService={refinementService}
+        prioritisationService={prioritisationService}
+        briefService={briefService}
       />,
     );
 
@@ -856,6 +1158,94 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
       ),
     ).toBeVisible();
     expect(within(refinementSection).getAllByText('Approved').length).toBeGreaterThanOrEqual(2);
+
+    // Phase 7: Run Prioritisation, inspect roadmap, override priority, what-if postpone, accept dependency.
+    await user.click(screen.getByRole('button', { name: /^run prioritisation$/i }));
+    const p7Section = await screen.findByRole('region', {
+      name: /prioritisation & dependency analysis/i,
+    });
+    expect(within(p7Section).getByText('Stage 1: Foundation')).toBeVisible();
+
+    await user.selectOptions(
+      within(p7Section).getByLabelText(/override priority for REQ-001/i),
+      'high',
+    );
+    expect(within(p7Section).getByText(/ai recommended/i)).toBeVisible();
+
+    const postponeButtons = within(p7Section).getAllByRole('button', {
+      name: /what-if: postpone/i,
+    });
+    await user.click(postponeButtons[0]!);
+    expect(within(p7Section).getByText(/what-if scenario impact/i)).toBeVisible();
+    expect(within(p7Section).getByText(/newly blocked dependents:/i)).toBeVisible();
+
+    await user.click(within(p7Section).getByRole('button', { name: /reset scenario/i }));
+    expect(within(p7Section).queryByText(/what-if scenario impact/i)).not.toBeInTheDocument();
+
+    // Phase 8: Navigate to Project Brief, generate brief, edit section, remove/restore section,
+    // regenerate preserving edits without silently staying approved.
+    const nav = screen.getByRole('navigation', { name: /workspace sections/i });
+    await user.click(within(nav).getByRole('button', { name: 'Project Brief' }));
+
+    const generateButtons = screen.getAllByRole('button', { name: /^generate project brief$/i });
+    await user.click(generateButtons[0]!);
+    expect(
+      await screen.findByText('Executive summary grounded in verified Phases 3–7 findings.'),
+    ).toBeVisible();
+    expect(screen.getByText('BRIEF-TEST0001')).toBeVisible();
+    expect(screen.getByText('14')).toBeVisible();
+    expect(screen.getByText(/undecided — not specified/i)).toBeVisible();
+
+    // Edit Executive Summary section
+    await user.click(screen.getByRole('button', { name: /edit 2\. executive summary/i }));
+    const customSummaryBox = screen.getByLabelText(/custom override content/i);
+    await user.type(customSummaryBox, 'Custom client-reviewed summary narrative.');
+    await user.click(screen.getByRole('button', { name: /save edit/i }));
+    expect(screen.getByText('Custom client-reviewed summary narrative.')).toBeVisible();
+
+    // Approve, then regenerate — edits survive AND status reverts to Needs Review (never silently stays Approved)
+    await user.selectOptions(screen.getByLabelText(/brief approval status/i), 'approved');
+    expect(screen.getByLabelText(/brief approval status/i)).toHaveValue('approved');
+    await user.click(screen.getByRole('button', { name: /regenerate brief/i }));
+    await waitFor(() => expect(briefSpy).toHaveBeenCalledTimes(2));
+    expect(screen.getByText('Custom client-reviewed summary narrative.')).toBeVisible();
+    expect(screen.getByLabelText(/brief approval status/i)).toHaveValue('needs_review');
+
+    // Remove and restore a non-essential section
+    await user.click(screen.getByRole('button', { name: /remove 7\. users & stakeholders/i }));
+    expect(screen.getByText(/removed section: 7\. users & stakeholders/i)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /restore section/i }));
+    expect(screen.getByText('7. Users & Stakeholders')).toBeVisible();
+    expect(screen.getAllByText('Farmers').length).toBeGreaterThanOrEqual(2);
+
+    // Restore AI content clears custom override
+    await user.click(
+      screen.getByRole('button', { name: /restore ai content for 2\. executive summary/i }),
+    );
+    expect(
+      screen.getByText('Executive summary grounded in verified Phases 3–7 findings.'),
+    ).toBeVisible();
+  }, 15_000);
+
+  it('shows Phase 8 prerequisite prompt before Phases 4–7 are completed', async () => {
+    const user = userEvent.setup();
+    render(<App understandingService={makeLiveService()} />);
+
+    await user.type(
+      screen.getByLabelText(/client project request/i),
+      'Build a platform where farmers can upload crop images and identify plant diseases using AI.',
+    );
+    await user.click(screen.getByRole('button', { name: /analyse request/i }));
+    await screen.findByRole('heading', {
+      name: 'AI-Powered Agricultural Disease Detection Platform',
+    });
+
+    const nav = screen.getByRole('navigation', { name: /workspace sections/i });
+    await user.click(within(nav).getByRole('button', { name: 'Project Brief' }));
+
+    expect(screen.getByText(/complete analysis stages first/i)).toBeVisible();
+    expect(screen.getByText(/phase 4 — dynamic requirement discovery/i)).toBeVisible();
+    expect(screen.getByRole('button', { name: /generate project brief/i })).toBeDisabled();
   });
 
   it('shows API error message when project understanding fails', async () => {

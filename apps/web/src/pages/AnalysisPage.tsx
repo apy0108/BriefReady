@@ -1,7 +1,14 @@
 import type {
   ApprovalStatus,
+  DependencyApproval,
+  DependencyApprovalStatus,
   DuplicateReviewAction,
+  MoSCoWCategory,
+  PriorityApproval,
+  PriorityApprovalStatus,
   RequirementDiscoveryData,
+  RequirementPrioritisationReport,
+  RequirementPriority,
   RequirementRefinementReport,
   TwoStageStatus,
   UserReviewDecision,
@@ -15,6 +22,7 @@ import { OriginalRequestViewer } from '@/components/analysis/OriginalRequestView
 import { ProjectContextPanel } from '@/components/analysis/ProjectContextPanel';
 import { ProjectOverviewCard } from '@/components/analysis/ProjectOverviewCard';
 import { RequirementDiscoveryPanel } from '@/components/analysis/RequirementDiscoveryPanel';
+import { RequirementPrioritisationPanel } from '@/components/analysis/RequirementPrioritisationPanel';
 import { RequirementRefinementPanel } from '@/components/analysis/RequirementRefinementPanel';
 import {
   type FilterValue,
@@ -61,6 +69,28 @@ export interface AnalysisPageProps {
   onSetRefinementApproval?: (refId: string, status: ApprovalStatus) => void;
   onSetRefinementEdit?: (refId: string, value: string) => void;
   onSetDuplicateDecision?: (dupId: string, action: DuplicateReviewAction) => void;
+  prioritisationReport?: RequirementPrioritisationReport | null;
+  isPrioritising?: boolean;
+  prioritisationError?: string | null;
+  priorityApprovals?: Record<string, PriorityApproval>;
+  dependencyApprovals?: Record<string, DependencyApproval>;
+  sequenceAccepted?: boolean;
+  onRunPrioritisation?: () => void;
+  onSetPriorityApproval?: (
+    requirementId: string,
+    patch: {
+      status: PriorityApprovalStatus;
+      selectedPriority?: RequirementPriority;
+      selectedMoSCoW?: MoSCoWCategory;
+      rationale?: string;
+    },
+  ) => void;
+  onSetDependencyApproval?: (
+    dependencyId: string,
+    status: DependencyApprovalStatus,
+    rationale?: string,
+  ) => void;
+  onSetSequenceAccepted?: (accepted: boolean) => void;
   analysis: ProjectAnalysis | null;
   onNavigate: (section: WorkspaceSection) => void;
 }
@@ -92,6 +122,16 @@ export function AnalysisPage({
   onSetRefinementApproval,
   onSetRefinementEdit,
   onSetDuplicateDecision,
+  prioritisationReport = null,
+  isPrioritising = false,
+  prioritisationError = null,
+  priorityApprovals = {},
+  dependencyApprovals = {},
+  sequenceAccepted = false,
+  onRunPrioritisation,
+  onSetPriorityApproval,
+  onSetDependencyApproval,
+  onSetSequenceAccepted,
   analysis,
   onNavigate,
 }: AnalysisPageProps) {
@@ -288,6 +328,24 @@ export function AnalysisPage({
                 onSetApproval={onSetRefinementApproval}
                 onSetEdit={onSetRefinementEdit}
                 onSetDuplicateDecision={onSetDuplicateDecision}
+              />
+            ) : null}
+            {refinementReport &&
+            onRunPrioritisation &&
+            onSetPriorityApproval &&
+            onSetDependencyApproval &&
+            onSetSequenceAccepted ? (
+              <RequirementPrioritisationPanel
+                report={prioritisationReport}
+                isPrioritising={isPrioritising}
+                prioritisationError={prioritisationError}
+                priorityApprovals={priorityApprovals}
+                dependencyApprovals={dependencyApprovals}
+                sequenceAccepted={sequenceAccepted}
+                onRunPrioritisation={onRunPrioritisation}
+                onSetPriorityApproval={onSetPriorityApproval}
+                onSetDependencyApproval={onSetDependencyApproval}
+                onSetSequenceAccepted={onSetSequenceAccepted}
               />
             ) : null}
           </>
