@@ -5,6 +5,8 @@ import type {
   DiscoveryStatus,
   DiscoverySummary,
   RawRequirementDiscoveryOutput,
+  RequirementContradiction,
+  RiskOrConstraint,
 } from './requirement-discovery.types.js';
 
 const STATUS_RANK: Record<DiscoveryStatus, number> = {
@@ -45,6 +47,8 @@ export interface NormalizeDiscoveryResult {
   discoverySummary: DiscoverySummary;
   importantDecisions: string[];
   dependencyInsights: DependencyInsight[];
+  contradictions?: RequirementContradiction[];
+  risksAndConstraints?: RiskOrConstraint[];
   discoveryWarnings: string[];
   unverifiedEvidenceDowngrades: number;
   duplicatesRemoved: number;
@@ -230,7 +234,88 @@ export function normalizeDiscoveryOutput(
     new Set(raw.importantDecisions.map(normalizeText).filter((d) => d.length > 0)),
   );
 
-  // 7. Compute summary counts strictly from actual validated array lengths.
+  // 7. Deterministically verify optional contradictions[] evidence quotes.
+  let contradictions: RequirementContradiction[] | undefined;
+  if (raw.contradictions !== undefined) {
+    contradictions = raw.contradictions.map((item, idx) => {
+      const title = normalizeText(item.title);
+      const verifiedQuotes: string[] = [];
+      for (const rawQuote of item.evidenceQuotes) {
+        const match = findQuoteInText(originalRequest, rawQuote);
+        if (match) {
+          verifiedQuotes.push(match.exactQuote);
+        } else {
+          unverifiedEvidenceDowngrades += 1;
+          warnings.push(
+            `Contradiction "${title}" included an unverified quote that was stripped.`,
+          );
+        }
+      }
+      return {
+        ...item,
+        id: `CON-${String(idx + 1).padStart(3, '0')}`,
+        title,
+        description: normalizeText(item.description),
+        evidenceQuotes: Array.from(new Set(verifiedQuotes)),
+        resolutionNeeded: normalizeText(item.resolutionNeeded),
+      };
+    });
+  }
+
+  // 8. Deterministically verify optional risksAndConstraints[] evidence quotes.
+  let risksAndConstraints: RiskOrConstraint[] | undefined;
+  if (raw.risksAndConstraints !== undefined) {
+    risksAndConstraints = raw.risksAndConstraints.map((item, idx) => {
+      const title = normalizeText(item.title);
+      const description = normalizeText(item.description);
+      const mitigationSuggestion = item.mitigationSuggestion
+        ? normalizeText(item.mitigationSuggestion)
+        : null;
+
+      if (item.evidence === null) {
+        return {
+          ...item,
+          id: `RSK-${String(idx + 1).padStart(3, '0')}`,
+          title,
+          description,
+          basis: item.basis === 'explicit' ? 'inferred' : item.basis,
+          evidence: null,
+          mitigationSuggestion,
+        };
+      }
+
+      const match = findQuoteInText(originalRequest, item.evidence.quote);
+      if (!match) {
+        unverifiedEvidenceDowngrades += 1;
+        warnings.push(
+          `${item.kind === 'risk' ? 'Risk' : 'Constraint'} "${title}" had an unverified quote and was downgraded to "inferred" with no evidence.`,
+        );
+        return {
+          ...item,
+          id: `RSK-${String(idx + 1).padStart(3, '0')}`,
+          title,
+          description,
+          basis: 'inferred',
+          evidence: null,
+          mitigationSuggestion,
+        };
+      }
+
+      return {
+        ...item,
+        id: `RSK-${String(idx + 1).padStart(3, '0')}`,
+        title,
+        description,
+        evidence: {
+          quote: match.exactQuote,
+          source: 'original_request',
+        },
+        mitigationSuggestion,
+      };
+    });
+  }
+
+  // 9. Compute summary counts strictly from actual validated array lengths.
   let confirmed = 0;
   let unclear = 0;
   let missing = 0;
@@ -250,6 +335,8 @@ export function normalizeDiscoveryOutput(
     },
     importantDecisions,
     dependencyInsights,
+    ...(contradictions !== undefined ? { contradictions } : {}),
+    ...(risksAndConstraints !== undefined ? { risksAndConstraints } : {}),
     discoveryWarnings: warnings,
     unverifiedEvidenceDowngrades,
     duplicatesRemoved,

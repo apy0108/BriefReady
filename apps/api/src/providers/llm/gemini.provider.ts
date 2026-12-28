@@ -6,9 +6,39 @@ import {
   LLMProviderError,
 } from './llm-provider.interface.js';
 
+export const GEMINI_THINKING_LEVELS = ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH'] as const;
+export type GeminiThinkingLevel = (typeof GEMINI_THINKING_LEVELS)[number];
+export const DEFAULT_GEMINI_THINKING_LEVEL: GeminiThinkingLevel = 'LOW';
+
+const GEMINI_THINKING_LEVEL_SET = new Set<string>(GEMINI_THINKING_LEVELS);
+
+export function parseGeminiThinkingLevel(raw: string | undefined): GeminiThinkingLevel {
+  if (raw === undefined || raw.trim() === '') {
+    return DEFAULT_GEMINI_THINKING_LEVEL;
+  }
+
+  const normalized = raw.trim().toUpperCase();
+  if (!GEMINI_THINKING_LEVEL_SET.has(normalized)) {
+    throw new LLMProviderError({
+      code: 'LLM_INVALID_CONFIG',
+      message: 'Invalid GEMINI_THINKING_LEVEL configuration. Allowed values are: MINIMAL, LOW, MEDIUM, HIGH.',
+      statusCode: 500,
+      retryable: false,
+    });
+  }
+
+  return normalized as GeminiThinkingLevel;
+}
+
 export interface GeminiProviderOptions {
   apiKey?: string;
   model: string;
+  /**
+   * Pass a thinking level (`MINIMAL` | `LOW` | `MEDIUM` | `HIGH`),
+   * `null` to omit `thinkingConfig` completely (e.g. Flash-Lite Stage 1),
+   * or leave `undefined` to default to `LOW`.
+   */
+  thinkingLevel?: GeminiThinkingLevel | null;
   timeoutMs?: number;
   maxRetries?: number;
   fetchFn?: typeof fetch;
@@ -44,9 +74,13 @@ interface DiagnosticLogEntry {
   requestId: string;
   provider: string;
   model: string;
+  thinkingLevel: GeminiThinkingLevel | null;
   attempt: number;
+  startedAt: string;
+  completedAt: string;
   httpStatus: number | null;
   finishReason: string | null;
+  truncated: boolean | null;
   candidateCount: number | null;
   hasText: boolean | null;
   errorCategory: string;
@@ -167,6 +201,7 @@ function mapUpstreamStatus(status: number): {
 export class GeminiProvider implements LLMProvider {
   readonly name = 'gemini';
   readonly model: string;
+  readonly thinkingLevel: GeminiThinkingLevel | null;
 
   private readonly apiKey: string | undefined;
   private readonly defaultTimeoutMs: number;
@@ -177,13 +212,19 @@ export class GeminiProvider implements LLMProvider {
   constructor(options: GeminiProviderOptions) {
     this.apiKey = options.apiKey?.trim() || undefined;
     this.model = options.model;
+    this.thinkingLevel =
+      options.thinkingLevel === null ? null : parseGeminiThinkingLevel(options.thinkingLevel);
     this.defaultTimeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.maxRetries = Math.min(Math.max(0, options.maxRetries ?? DEFAULT_MAX_RETRIES), 1);
     this.fetchFn = options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
     this.sleepFn = options.sleepFn ?? defaultSleep;
   }
 
-  private logDiagnostic(entry: DiagnosticLogEntry): void {
+  private logDiagnostic(entry: DiagnosticLogEntry, level: 'info' | 'warn' = 'warn'): void {
+    if (level === 'info') {
+      console.info(JSON.stringify(entry));
+      return;
+    }
     console.warn(JSON.stringify(entry));
   }
 
@@ -191,13 +232,18 @@ export class GeminiProvider implements LLMProvider {
     const requestId = request.requestId ?? 'unknown';
 
     if (!this.apiKey) {
+      const nowIso = new Date().toISOString();
       this.logDiagnostic({
         requestId,
         provider: this.name,
         model: this.model,
+        thinkingLevel: this.thinkingLevel,
         attempt: 0,
+        startedAt: nowIso,
+        completedAt: nowIso,
         httpStatus: null,
         finishReason: null,
+        truncated: null,
         candidateCount: null,
         hasText: null,
         errorCategory: 'LLM_NOT_CONFIGURED',
@@ -230,6 +276,13 @@ export class GeminiProvider implements LLMProvider {
         responseJsonSchema: request.jsonSchema,
         temperature: request.temperature ?? 0.1,
         maxOutputTokens: request.maxOutputTokens ?? 4096,
+        ...(this.thinkingLevel !== null
+          ? {
+              thinkingConfig: {
+                thinkingLevel: this.thinkingLevel,
+              },
+            }
+          : {}),
       },
     });
 
@@ -238,13 +291,18 @@ export class GeminiProvider implements LLMProvider {
       const remainingBeforeAttempt = deadlineAt - Date.now();
 
       if (remainingBeforeAttempt <= 0) {
+        const nowIso = new Date().toISOString();
         this.logDiagnostic({
           requestId,
           provider: this.name,
           model: this.model,
+          thinkingLevel: this.thinkingLevel,
           attempt: attemptNumber,
+          startedAt: nowIso,
+          completedAt: nowIso,
           httpStatus: null,
           finishReason: null,
+          truncated: null,
           candidateCount: null,
           hasText: null,
           errorCategory: 'LLM_TIMEOUT',
@@ -260,6 +318,7 @@ export class GeminiProvider implements LLMProvider {
       }
 
       const attemptStartedAt = Date.now();
+      const startedAtIso = new Date(attemptStartedAt).toISOString();
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), remainingBeforeAttempt);
 
@@ -276,16 +335,22 @@ export class GeminiProvider implements LLMProvider {
         });
       } catch (error) {
         clearTimeout(timeoutId);
-        const durationMs = Date.now() - attemptStartedAt;
+        const attemptCompletedAt = Date.now();
+        const completedAtIso = new Date(attemptCompletedAt).toISOString();
+        const durationMs = attemptCompletedAt - attemptStartedAt;
 
         if (error instanceof Error && error.name === 'AbortError') {
           this.logDiagnostic({
             requestId,
             provider: this.name,
             model: this.model,
+            thinkingLevel: this.thinkingLevel,
             attempt: attemptNumber,
+            startedAt: startedAtIso,
+            completedAt: completedAtIso,
             httpStatus: null,
             finishReason: null,
+            truncated: null,
             candidateCount: null,
             hasText: null,
             errorCategory: 'LLM_TIMEOUT',
@@ -314,9 +379,13 @@ export class GeminiProvider implements LLMProvider {
           requestId,
           provider: this.name,
           model: this.model,
+          thinkingLevel: this.thinkingLevel,
           attempt: attemptNumber,
+          startedAt: startedAtIso,
+          completedAt: completedAtIso,
           httpStatus: null,
           finishReason: null,
+          truncated: null,
           candidateCount: null,
           hasText: null,
           errorCategory: isIllegalInvocation ? 'FETCH_ILLEGAL_INVOCATION' : 'LLM_NETWORK_ERROR',
@@ -339,7 +408,9 @@ export class GeminiProvider implements LLMProvider {
       }
 
       clearTimeout(timeoutId);
-      const durationMs = Date.now() - attemptStartedAt;
+      const attemptCompletedAt = Date.now();
+      const completedAtIso = new Date(attemptCompletedAt).toISOString();
+      const durationMs = attemptCompletedAt - attemptStartedAt;
 
       if (response.ok) {
         let payload: GeminiGenerateContentResponse;
@@ -350,9 +421,13 @@ export class GeminiProvider implements LLMProvider {
             requestId,
             provider: this.name,
             model: this.model,
+            thinkingLevel: this.thinkingLevel,
             attempt: attemptNumber,
+            startedAt: startedAtIso,
+            completedAt: completedAtIso,
             httpStatus: response.status,
             finishReason: null,
+            truncated: null,
             candidateCount: null,
             hasText: false,
             errorCategory: 'LLM_INVALID_JSON',
@@ -373,6 +448,7 @@ export class GeminiProvider implements LLMProvider {
         const candidateCount = candidates.length;
         const primaryCandidate = candidates[0];
         const finishReason = primaryCandidate?.finishReason ?? null;
+        const truncated = finishReason === 'MAX_TOKENS';
 
         // 1. Check prompt-level block reason before inspecting candidates.
         if (payload.promptFeedback?.blockReason) {
@@ -380,9 +456,13 @@ export class GeminiProvider implements LLMProvider {
             requestId,
             provider: this.name,
             model: this.model,
+            thinkingLevel: this.thinkingLevel,
             attempt: attemptNumber,
+            startedAt: startedAtIso,
+            completedAt: completedAtIso,
             httpStatus: response.status,
             finishReason,
+            truncated,
             candidateCount,
             hasText: false,
             errorCategory: 'LLM_BLOCKED_RESPONSE',
@@ -405,9 +485,13 @@ export class GeminiProvider implements LLMProvider {
             requestId,
             provider: this.name,
             model: this.model,
+            thinkingLevel: this.thinkingLevel,
             attempt: attemptNumber,
+            startedAt: startedAtIso,
+            completedAt: completedAtIso,
             httpStatus: response.status,
             finishReason: null,
+            truncated: false,
             candidateCount,
             hasText: false,
             errorCategory: 'LLM_EMPTY_RESPONSE',
@@ -433,14 +517,18 @@ export class GeminiProvider implements LLMProvider {
         const hasText = Boolean(text);
 
         // 4. Reject truncated responses before downstream JSON parsing.
-        if (finishReason === 'MAX_TOKENS') {
+        if (truncated) {
           this.logDiagnostic({
             requestId,
             provider: this.name,
             model: this.model,
+            thinkingLevel: this.thinkingLevel,
             attempt: attemptNumber,
+            startedAt: startedAtIso,
+            completedAt: completedAtIso,
             httpStatus: response.status,
             finishReason,
+            truncated: true,
             candidateCount,
             hasText,
             errorCategory: 'LLM_INCOMPLETE_RESPONSE',
@@ -463,9 +551,13 @@ export class GeminiProvider implements LLMProvider {
             requestId,
             provider: this.name,
             model: this.model,
+            thinkingLevel: this.thinkingLevel,
             attempt: attemptNumber,
+            startedAt: startedAtIso,
+            completedAt: completedAtIso,
             httpStatus: response.status,
             finishReason,
+            truncated,
             candidateCount,
             hasText,
             errorCategory: 'LLM_BLOCKED_RESPONSE',
@@ -488,9 +580,13 @@ export class GeminiProvider implements LLMProvider {
             requestId,
             provider: this.name,
             model: this.model,
+            thinkingLevel: this.thinkingLevel,
             attempt: attemptNumber,
+            startedAt: startedAtIso,
+            completedAt: completedAtIso,
             httpStatus: response.status,
             finishReason,
+            truncated,
             candidateCount,
             hasText: false,
             errorCategory: 'LLM_EMPTY_RESPONSE',
@@ -507,6 +603,28 @@ export class GeminiProvider implements LLMProvider {
           });
         }
 
+        this.logDiagnostic(
+          {
+            requestId,
+            provider: this.name,
+            model: this.model,
+            thinkingLevel: this.thinkingLevel,
+            attempt: attemptNumber,
+            startedAt: startedAtIso,
+            completedAt: completedAtIso,
+            httpStatus: response.status,
+            finishReason,
+            truncated: false,
+            candidateCount,
+            hasText: true,
+            errorCategory: 'NONE',
+            durationMs,
+            retryDelayMs: null,
+            ...usageFields,
+          },
+          'info',
+        );
+
         return {
           rawText: text,
           provider: this.name,
@@ -520,9 +638,13 @@ export class GeminiProvider implements LLMProvider {
           requestId,
           provider: this.name,
           model: this.model,
+          thinkingLevel: this.thinkingLevel,
           attempt: attemptNumber,
+          startedAt: startedAtIso,
+          completedAt: completedAtIso,
           httpStatus: response.status,
           finishReason: null,
+          truncated: null,
           candidateCount: null,
           hasText: null,
           errorCategory: 'LLM_AUTH_ERROR',
@@ -558,9 +680,13 @@ export class GeminiProvider implements LLMProvider {
           requestId,
           provider: this.name,
           model: this.model,
+          thinkingLevel: this.thinkingLevel,
           attempt: attemptNumber,
+          startedAt: startedAtIso,
+          completedAt: completedAtIso,
           httpStatus: response.status,
           finishReason: null,
+          truncated: null,
           candidateCount: null,
           hasText: null,
           errorCategory: mapped.code,
@@ -586,9 +712,13 @@ export class GeminiProvider implements LLMProvider {
         requestId,
         provider: this.name,
         model: this.model,
+        thinkingLevel: this.thinkingLevel,
         attempt: attemptNumber,
+        startedAt: startedAtIso,
+        completedAt: completedAtIso,
         httpStatus: response.status,
         finishReason: null,
+        truncated: null,
         candidateCount: null,
         hasText: null,
         errorCategory: 'LLM_PROVIDER_ERROR',

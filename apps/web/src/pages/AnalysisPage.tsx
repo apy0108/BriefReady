@@ -1,5 +1,5 @@
-import type { RequirementDiscoveryData } from '@briefready/shared-types';
-import { ArrowRight, FileSearch } from 'lucide-react';
+import type { RequirementDiscoveryData, TwoStageStatus } from '@briefready/shared-types';
+import { ArrowRight, CheckCircle2, FileSearch, Info, Loader2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { KeyInsightsPanel } from '@/components/analysis/KeyInsightsPanel';
 import { OriginalRequestViewer } from '@/components/analysis/OriginalRequestViewer';
@@ -15,25 +15,40 @@ import { EmptyState } from '@/components/common/EmptyState';
 import { RequirementCard } from '@/components/requirements/RequirementCard';
 import { RequirementFilters } from '@/components/requirements/RequirementFilters';
 import { Button } from '@/components/ui/button';
-import type { LiveContextState } from '@/hooks/useWorkspace';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Textarea } from '@/components/ui/textarea';
+import type { LiveContextState, UserEditEntry } from '@/hooks/useWorkspace';
 import { summarizeRequirements } from '@/lib/formatters';
+import { cn } from '@/lib/utils';
 import type { ProjectAnalysis, WorkspaceSection } from '@/types/domain';
 
+type LiveViewTab = 'combined' | 'preliminary' | 'deep';
+
 export interface AnalysisPageProps {
+  stageStatus?: TwoStageStatus;
   liveContext: LiveContextState | null;
   liveDiscovery: RequirementDiscoveryData | null;
   isDiscovering: boolean;
   discoveryError: string | null;
+  userEdits?: Record<string, UserEditEntry>;
+  deepEditNotices?: string[];
+  onUpdateUserEdit?: (key: string, value: string) => void;
+  onDismissDeepNotices?: () => void;
   onRunDiscovery: () => void;
   analysis: ProjectAnalysis | null;
   onNavigate: (section: WorkspaceSection) => void;
 }
 
 export function AnalysisPage({
+  stageStatus = 'idle',
   liveContext,
   liveDiscovery,
   isDiscovering,
   discoveryError,
+  userEdits = {},
+  deepEditNotices = [],
+  onUpdateUserEdit,
+  onDismissDeepNotices,
   onRunDiscovery,
   analysis,
   onNavigate,
@@ -41,6 +56,7 @@ export function AnalysisPage({
   const [filter, setFilter] = useState<FilterValue>('ALL');
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [activeRequirementId, setActiveRequirementId] = useState<string | null>(null);
+  const [liveTab, setLiveTab] = useState<LiveViewTab>('combined');
 
   const counts = useMemo(
     () => summarizeRequirements(analysis?.requirements ?? []),
@@ -61,21 +77,148 @@ export function AnalysisPage({
     return analysis.requirements.filter((req) => req.status === filter);
   }, [analysis, filter]);
 
-  // Phase 3 live Gemini context view + Phase 4 dynamic requirement discovery
+  // Two-stage live analysis view (Preliminary Stage 1 + optional manual Deep Stage 2)
   if (liveContext) {
+    const noteValue = userEdits.preliminary_notes?.value ?? '';
+    const statusBanner =
+      stageStatus === 'stage2_running'
+        ? {
+            label: 'Preliminary Analysis Ready — Deep Analysis Running…',
+            detail:
+              'Your Stage 1 context and notes remain available and editable while Stage 2 completes.',
+            tone: 'border-unclear-border bg-unclear-bg text-unclear',
+            icon: <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />,
+          }
+        : stageStatus === 'stage2_complete'
+          ? {
+              label: 'Complete Analysis (Stage 1 + Stage 2)',
+              detail: `Preliminary: ${liveContext.data.meta.model} · Deep: ${liveDiscovery?.meta.model ?? 'configured deep model'}`,
+              tone: 'border-confirmed-border bg-confirmed-bg text-confirmed',
+              icon: <CheckCircle2 className="h-4 w-4" aria-hidden="true" />,
+            }
+          : stageStatus === 'stage2_failed'
+            ? {
+                label: 'Preliminary Only — Deep Analysis Unavailable',
+                detail: 'Stage 1 findings are preserved. Retry deep analysis when ready.',
+                tone: 'border-missing-border bg-missing-bg text-missing',
+                icon: <Info className="h-4 w-4" aria-hidden="true" />,
+              }
+            : {
+                label: `Preliminary Analysis (Stage 1 · ${liveContext.data.meta.model})`,
+                detail:
+                  'Run Deep Analysis manually when you want contradiction, risk, and deeper requirement discovery.',
+                tone: 'border-border bg-surface-subtle text-foreground',
+                icon: <Info className="h-4 w-4 text-primary" aria-hidden="true" />,
+              };
+
     return (
-      <div className="space-y-8">
-        <ProjectContextPanel
-          originalRequest={liveContext.originalRequest}
-          projectContext={liveContext.data.projectContext}
-          meta={liveContext.data.meta}
-        />
-        <RequirementDiscoveryPanel
-          discovery={liveDiscovery}
-          isDiscovering={isDiscovering}
-          discoveryError={discoveryError}
-          onRunDiscovery={onRunDiscovery}
-        />
+      <div className="space-y-6">
+        <div
+          className={cn(
+            'flex flex-wrap items-center justify-between gap-3 rounded-md border px-4 py-3 text-xs',
+            statusBanner.tone,
+          )}
+          role="status"
+        >
+          <div className="flex items-start gap-2">
+            <span className="mt-0.5 shrink-0">{statusBanner.icon}</span>
+            <div>
+              <p className="font-semibold">{statusBanner.label}</p>
+              <p className="mt-0.5 text-muted-foreground">{statusBanner.detail}</p>
+            </div>
+          </div>
+
+          <div
+            className="inline-flex rounded-md border border-border bg-card p-0.5"
+            role="tablist"
+            aria-label="Analysis stage view"
+          >
+            {(
+              [
+                { id: 'combined', label: 'Combined' },
+                { id: 'preliminary', label: 'Preliminary (Stage 1)' },
+                { id: 'deep', label: 'Deep (Stage 2)' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={liveTab === tab.id}
+                onClick={() => setLiveTab(tab.id)}
+                className={cn(
+                  'rounded-sm px-2.5 py-1 text-[11px] font-medium transition-colors',
+                  liveTab === tab.id
+                    ? 'bg-primary text-primary-foreground'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {deepEditNotices.length > 0 ? (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-confirmed-border bg-confirmed-bg px-3.5 py-2.5 text-xs text-foreground"
+          >
+            <div>
+              <p className="font-medium text-confirmed">Your edits were preserved</p>
+              <ul className="mt-0.5 list-disc pl-4 text-muted-foreground">
+                {deepEditNotices.map((notice) => (
+                  <li key={notice}>{notice}</li>
+                ))}
+              </ul>
+            </div>
+            {onDismissDeepNotices ? (
+              <Button type="button" variant="outline" size="sm" onClick={onDismissDeepNotices}>
+                Dismiss
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {liveTab === 'combined' || liveTab === 'preliminary' ? (
+          <div className="space-y-6">
+            <ProjectContextPanel
+              originalRequest={liveContext.originalRequest}
+              projectContext={liveContext.data.projectContext}
+              meta={liveContext.data.meta}
+            />
+
+            {onUpdateUserEdit ? (
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-semibold">Working Notes (Editable)</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-1.5">
+                  <p className="text-xs text-muted-foreground">
+                    Capture clarifications or scope decisions while reviewing or running deep
+                    analysis. Stage 2 never overwrites your notes.
+                  </p>
+                  <Textarea
+                    aria-label="Working notes"
+                    value={noteValue}
+                    onChange={(event) => onUpdateUserEdit('preliminary_notes', event.target.value)}
+                    placeholder="Add notes, client constraints, or preliminary decisions..."
+                    rows={3}
+                  />
+                </CardContent>
+              </Card>
+            ) : null}
+          </div>
+        ) : null}
+
+        {liveTab === 'combined' || liveTab === 'deep' ? (
+          <RequirementDiscoveryPanel
+            discovery={liveDiscovery}
+            isDiscovering={isDiscovering}
+            discoveryError={discoveryError}
+            onRunDiscovery={onRunDiscovery}
+          />
+        ) : null}
       </div>
     );
   }

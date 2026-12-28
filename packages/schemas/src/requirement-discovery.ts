@@ -5,12 +5,15 @@ import type {
   DiscoveryImportance,
   DiscoveryStatus,
   DiscoverySummary,
+  FindingSeverity,
+  RequirementContradiction,
   RequirementDiscoveryData,
   RequirementDiscoveryMeta,
   RequirementDiscoveryRequest,
   RequirementDiscoveryResponse,
   RequirementEvidence,
   RequirementType,
+  RiskOrConstraint,
 } from '@briefready/shared-types';
 import { z } from 'zod';
 import {
@@ -48,10 +51,36 @@ export const discoveryImportanceSchema = z.enum([
   'low',
 ]) satisfies z.ZodType<DiscoveryImportance>;
 
+export const findingSeveritySchema = z.enum([
+  'high',
+  'medium',
+  'low',
+]) satisfies z.ZodType<FindingSeverity>;
+
 export const requirementEvidenceSchema = z.object({
   quote: z.string().min(1).max(600),
   source: z.literal('original_request'),
 }) satisfies z.ZodType<RequirementEvidence>;
+
+export const requirementContradictionSchema = z.object({
+  id: z.string().min(1).max(80),
+  title: z.string().min(1).max(200),
+  description: z.string().min(1).max(600),
+  evidenceQuotes: z.array(z.string().min(1).max(600)).max(6),
+  severity: findingSeveritySchema,
+  resolutionNeeded: z.string().min(1).max(400),
+}) satisfies z.ZodType<RequirementContradiction>;
+
+export const riskOrConstraintSchema = z.object({
+  id: z.string().min(1).max(80),
+  title: z.string().min(1).max(200),
+  kind: z.enum(['risk', 'constraint']),
+  description: z.string().min(1).max(600),
+  severity: findingSeveritySchema,
+  basis: discoveryBasisSchema,
+  evidence: requirementEvidenceSchema.nullable(),
+  mitigationSuggestion: z.string().max(400).nullable(),
+}) satisfies z.ZodType<RiskOrConstraint>;
 
 export const discoveredRequirementSchema = z.object({
   id: z.string().min(1).max(80),
@@ -105,6 +134,8 @@ export const rawRequirementDiscoveryOutputSchema = z.object({
   discoveredRequirements: z.array(discoveredRequirementSchema).max(40),
   importantDecisions: z.array(z.string().min(1).max(400)).max(20),
   dependencyInsights: z.array(dependencyInsightSchema).max(30),
+  contradictions: z.array(requirementContradictionSchema).max(20).optional(),
+  risksAndConstraints: z.array(riskOrConstraintSchema).max(25).optional(),
 });
 
 export const requirementDiscoveryMetaSchema = z.object({
@@ -123,6 +154,8 @@ export const requirementDiscoveryDataSchema = z.object({
   discoverySummary: discoverySummarySchema,
   importantDecisions: z.array(z.string()),
   dependencyInsights: z.array(dependencyInsightSchema),
+  contradictions: z.array(requirementContradictionSchema).optional(),
+  risksAndConstraints: z.array(riskOrConstraintSchema).optional(),
   discoveryWarnings: z.array(z.string()),
   meta: requirementDiscoveryMetaSchema,
 }) satisfies z.ZodType<RequirementDiscoveryData>;

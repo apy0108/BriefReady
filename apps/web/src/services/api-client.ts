@@ -14,13 +14,15 @@ import { normalizeBaseUrl } from '@briefready/shared-utils';
 import type { HealthCheckResult } from '@/types/api';
 
 const DEFAULT_API_BASE_URL = 'http://localhost:8787';
-// Intentionally longer than the backend's 20s default GEMINI_TIMEOUT_MS so the client
+// Intentionally longer than the backend defaults (20s Stage 1, 120s Stage 2) so the client
 // receives the backend's structured 503/429/504 error response instead of aborting first.
 export const DEFAULT_FRONTEND_REQUEST_TIMEOUT_MS = 28_000;
+export const DEFAULT_DEEP_ANALYSIS_TIMEOUT_MS = 130_000;
 
 export interface ApiClientOptions {
   baseUrl?: string;
   requestTimeoutMs?: number;
+  deepRequestTimeoutMs?: number;
   fetchFn?: typeof fetch;
 }
 
@@ -85,6 +87,7 @@ function getFriendlyErrorMessage(code: string, statusCode: number, fallback: str
 export function createApiClient(options: ApiClientOptions = {}) {
   const baseUrl = normalizeBaseUrl(options.baseUrl ?? getApiBaseUrl());
   const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_FRONTEND_REQUEST_TIMEOUT_MS;
+  const deepRequestTimeoutMs = options.deepRequestTimeoutMs ?? DEFAULT_DEEP_ANALYSIS_TIMEOUT_MS;
   const fetchFn = options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
 
   async function checkHealth(signal?: AbortSignal): Promise<HealthCheckResult> {
@@ -241,7 +244,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
     const timeoutId = setTimeout(() => {
       timedOut = true;
       timeoutController.abort();
-    }, requestTimeoutMs);
+    }, deepRequestTimeoutMs);
 
     const onExternalAbort = () => timeoutController.abort();
     if (externalSignal) {

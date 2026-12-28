@@ -16,9 +16,39 @@ export type DiscoveryBasis = 'explicit' | 'inferred';
 
 export type DiscoveryImportance = 'critical' | 'high' | 'medium' | 'low';
 
+export type FindingSeverity = 'high' | 'medium' | 'low';
+
+export type TwoStageStatus =
+  | 'idle'
+  | 'stage1_running'
+  | 'stage1_complete'
+  | 'stage2_running'
+  | 'stage2_complete'
+  | 'stage2_failed';
+
 export interface RequirementEvidence {
   quote: string;
   source: 'original_request';
+}
+
+export interface RequirementContradiction {
+  id: string;
+  title: string;
+  description: string;
+  evidenceQuotes: string[];
+  severity: FindingSeverity;
+  resolutionNeeded: string;
+}
+
+export interface RiskOrConstraint {
+  id: string;
+  title: string;
+  kind: 'risk' | 'constraint';
+  description: string;
+  severity: FindingSeverity;
+  basis: DiscoveryBasis;
+  evidence: RequirementEvidence | null;
+  mitigationSuggestion: string | null;
 }
 
 export interface DiscoveredRequirement {
@@ -73,6 +103,8 @@ export interface RequirementDiscoveryData {
   discoverySummary: DiscoverySummary;
   importantDecisions: string[];
   dependencyInsights: DependencyInsight[];
+  contradictions?: RequirementContradiction[];
+  risksAndConstraints?: RiskOrConstraint[];
   discoveryWarnings: string[];
   meta: RequirementDiscoveryMeta;
 }

@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GeminiProvider } from '../src/providers/llm/gemini.provider.js';
+import {
+  getDeepGeminiConfig,
+  getFastGeminiConfig,
+  getGeminiConfig,
+} from '../src/config/env.js';
+import {
+  GeminiProvider,
+  type GeminiThinkingLevel,
+} from '../src/providers/llm/gemini.provider.js';
 import { LLMProviderError } from '../src/providers/llm/llm-provider.interface.js';
 
 const baseRequest = {
@@ -464,6 +472,9 @@ describe('GeminiProvider', () => {
 
     const log = JSON.parse(String(warnSpy.mock.calls[0]?.[0])) as Record<string, unknown>;
     expect(log.finishReason).toBe('MAX_TOKENS');
+    expect(log.truncated).toBe(true);
+    expect(typeof log.startedAt).toBe('string');
+    expect(typeof log.completedAt).toBe('string');
     expect(log.candidateCount).toBe(1);
     expect(log.hasText).toBe(true);
     expect(log.errorCategory).toBe('LLM_INCOMPLETE_RESPONSE');
@@ -586,5 +597,283 @@ describe('GeminiProvider', () => {
       expect((err as LLMProviderError).code).toBe('LLM_EMPTY_RESPONSE');
       expect((err as LLMProviderError).statusCode).toBe(502);
     }
+  });
+
+  it.each<GeminiThinkingLevel>(['MINIMAL', 'LOW', 'MEDIUM', 'HIGH'])(
+    'transmits thinkingConfig.thinkingLevel=%s without thinkingBudget and preserves JSON schema config',
+    async (thinkingLevel) => {
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: { parts: [{ text: '{"ok":true}' }] },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+      const provider = new GeminiProvider({
+        apiKey: 'secret-test-key',
+        model: 'gemini-helium',
+        thinkingLevel,
+        fetchFn: fetchMock,
+      });
+
+      const result = await provider.generateStructuredJson(baseRequest);
+      expect(result.rawText).toBe('{"ok":true}');
+      expect(provider.thinkingLevel).toBe(thinkingLevel);
+
+      const [, init] = fetchMock.mock.calls[0]!;
+      const sentBody = JSON.parse(String(init?.body)) as {
+        generationConfig: {
+          responseMimeType: string;
+          responseJsonSchema: unknown;
+          thinkingConfig: Record<string, unknown>;
+        };
+      };
+
+      expect(sentBody.generationConfig.thinkingConfig).toEqual({ thinkingLevel });
+      expect(sentBody.generationConfig.thinkingConfig).not.toHaveProperty('thinkingBudget');
+      expect(sentBody.generationConfig.thinkingConfig).not.toHaveProperty('thinking_budget');
+      expect(sentBody.generationConfig.responseMimeType).toBe('application/json');
+      expect(sentBody.generationConfig.responseJsonSchema).toEqual(baseRequest.jsonSchema);
+    },
+  );
+
+  it('defaults thinkingLevel to LOW in both GeminiProvider and getGeminiConfig when unset', async () => {
+    const config = getGeminiConfig({
+      GEMINI_API_KEY: 'secret-test-key',
+      GEMINI_MODEL: 'gemini-helium',
+      GEMINI_TIMEOUT_MS: '20000',
+    });
+    expect(config.model).toBe('gemini-helium');
+    expect(config.thinkingLevel).toBe('LOW');
+    expect(config.timeoutMs).toBe(20_000);
+
+    const blankConfig = getGeminiConfig({
+      GEMINI_THINKING_LEVEL: '   ',
+    });
+    expect(blankConfig.thinkingLevel).toBe('LOW');
+
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: { parts: [{ text: '{"ok":true}' }] },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const provider = new GeminiProvider({
+      apiKey: 'secret-test-key',
+      model: 'gemini-helium',
+      fetchFn: fetchMock,
+    });
+
+    await provider.generateStructuredJson(baseRequest);
+    const [, init] = fetchMock.mock.calls[0]!;
+    const sentBody = JSON.parse(String(init?.body)) as {
+      generationConfig: {
+        thinkingConfig: { thinkingLevel: string };
+      };
+    };
+    expect(sentBody.generationConfig.thinkingConfig.thinkingLevel).toBe('LOW');
+  });
+
+  it('normalizes valid lowercase GEMINI_THINKING_LEVEL values in getGeminiConfig', () => {
+    expect(getGeminiConfig({ GEMINI_THINKING_LEVEL: 'low' }).thinkingLevel).toBe('LOW');
+    expect(getGeminiConfig({ GEMINI_THINKING_LEVEL: ' medium ' }).thinkingLevel).toBe('MEDIUM');
+  });
+
+  it.each(['ULTRA', 'INVALID', 'OFF', '0', 'NONE'])(
+    'rejects invalid GEMINI_THINKING_LEVEL=%s with LLM_INVALID_CONFIG without exposing API keys',
+    (invalidValue) => {
+      const secretKey = 'AIza-SUPER-SECRET-TEST-KEY';
+      let caught: unknown;
+      try {
+        getGeminiConfig({
+          GEMINI_API_KEY: secretKey,
+          GEMINI_MODEL: 'gemini-helium',
+          GEMINI_THINKING_LEVEL: invalidValue,
+        });
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(caught).toBeInstanceOf(LLMProviderError);
+      const error = caught as LLMProviderError;
+      expect(error.code).toBe('LLM_INVALID_CONFIG');
+      expect(error.statusCode).toBe(500);
+      expect(error.retryable).toBe(false);
+      expect(error.message).toContain('MINIMAL, LOW, MEDIUM, HIGH');
+      expect(error.message).not.toContain(secretKey);
+
+      expect(
+        () =>
+          new GeminiProvider({
+            apiKey: secretKey,
+            model: 'gemini-helium',
+            thinkingLevel: invalidValue as GeminiThinkingLevel,
+          }),
+      ).toThrowError(LLMProviderError);
+    },
+  );
+
+  it('logs safe success diagnostics including model, thinkingLevel, duration, status, finishReason, and token counts', async () => {
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: { parts: [{ text: '{"projectTitle":"Private Project Title"}' }] },
+            },
+          ],
+          usageMetadata: {
+            promptTokenCount: 2049,
+            candidatesTokenCount: 1273,
+            thoughtsTokenCount: 0,
+            totalTokenCount: 3322,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const provider = new GeminiProvider({
+      apiKey: 'secret-test-key',
+      model: 'gemini-helium',
+      thinkingLevel: 'LOW',
+      fetchFn: fetchMock,
+    });
+
+    await provider.generateStructuredJson(baseRequest);
+
+    expect(infoSpy).toHaveBeenCalledTimes(1);
+    const rawLog = String(infoSpy.mock.calls[0]?.[0]);
+    const parsed = JSON.parse(rawLog) as Record<string, unknown>;
+    expect(parsed.requestId).toBe('req-diag-001');
+    expect(parsed.provider).toBe('gemini');
+    expect(parsed.model).toBe('gemini-helium');
+    expect(parsed.thinkingLevel).toBe('LOW');
+    expect(parsed.httpStatus).toBe(200);
+    expect(parsed.finishReason).toBe('STOP');
+    expect(parsed.truncated).toBe(false);
+    expect(typeof parsed.startedAt).toBe('string');
+    expect(typeof parsed.completedAt).toBe('string');
+    expect(parsed.errorCategory).toBe('NONE');
+    expect(parsed.promptTokenCount).toBe(2049);
+    expect(parsed.candidatesTokenCount).toBe(1273);
+    expect(parsed.thoughtsTokenCount).toBe(0);
+    expect(parsed.totalTokenCount).toBe(3322);
+    expect(typeof parsed.durationMs).toBe('number');
+    expect(rawLog).not.toContain('secret-test-key');
+    expect(rawLog).not.toContain('x-goog-api-key');
+    expect(rawLog).not.toContain('Build a sample app.');
+    expect(rawLog).not.toContain('Private Project Title');
+  });
+
+  it('includes thinkingLevel in error diagnostic logs', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response('busy', { status: 503 }));
+
+    const provider = new GeminiProvider({
+      apiKey: 'secret-test-key',
+      model: 'gemini-helium',
+      thinkingLevel: 'HIGH',
+      fetchFn: fetchMock,
+      maxRetries: 0,
+    });
+
+    await expect(provider.generateStructuredJson(baseRequest)).rejects.toMatchObject({
+      code: 'LLM_UNAVAILABLE',
+    });
+
+    const parsed = JSON.parse(String(warnSpy.mock.calls[0]?.[0])) as Record<string, unknown>;
+    expect(parsed.model).toBe('gemini-helium');
+    expect(parsed.thinkingLevel).toBe('HIGH');
+    expect(parsed.httpStatus).toBe(503);
+    expect(parsed.errorCategory).toBe('LLM_UNAVAILABLE');
+  });
+
+  it('omits thinkingConfig completely when thinkingLevel is null (Stage 1 Flash-Lite)', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: { parts: [{ text: '{"ok":true}' }] },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const provider = new GeminiProvider({
+      apiKey: 'secret-test-key',
+      model: 'gemini-3.5-flash-lite',
+      thinkingLevel: null,
+      fetchFn: fetchMock,
+    });
+
+    await provider.generateStructuredJson(baseRequest);
+    const [, init] = fetchMock.mock.calls[0]!;
+    const sentBody = JSON.parse(String(init?.body)) as {
+      generationConfig: Record<string, unknown>;
+    };
+    expect(sentBody.generationConfig).not.toHaveProperty('thinkingConfig');
+    expect(sentBody.generationConfig.responseMimeType).toBe('application/json');
+    expect(sentBody.generationConfig.responseJsonSchema).toEqual(baseRequest.jsonSchema);
+  });
+
+  it('resolves separate Stage 1 (fast) and Stage 2 (deep) configs and rejects out-of-range timeouts', () => {
+    const fast = getFastGeminiConfig({ GEMINI_API_KEY: 'secret-key' });
+    expect(fast.model).toBe('gemini-3.5-flash-lite');
+    expect(fast.thinkingLevel).toBeNull();
+    expect(fast.timeoutMs).toBe(20_000);
+
+    const deep = getDeepGeminiConfig({ GEMINI_API_KEY: 'secret-key' });
+    expect(deep.model).toBe('gemini-helium');
+    expect(deep.thinkingLevel).toBe('LOW');
+    expect(deep.timeoutMs).toBe(120_000);
+
+    const customDeep = getDeepGeminiConfig({
+      GEMINI_API_KEY: 'secret-key',
+      GEMINI_DEEP_MODEL: 'gemini-helium',
+      GEMINI_DEEP_THINKING_LEVEL: 'LOW',
+      GEMINI_DEEP_TIMEOUT_MS: '95000',
+    });
+    expect(customDeep.timeoutMs).toBe(95_000);
+
+    // Must not silently fall back on invalid timeout values
+    expect(() =>
+      getDeepGeminiConfig({
+        GEMINI_DEEP_TIMEOUT_MS: '250000',
+      }),
+    ).toThrowError(LLMProviderError);
+    expect(() =>
+      getFastGeminiConfig({
+        GEMINI_FAST_TIMEOUT_MS: '500',
+      }),
+    ).toThrowError(LLMProviderError);
+    expect(() =>
+      getDeepGeminiConfig({
+        GEMINI_DEEP_TIMEOUT_MS: 'not-a-number',
+      }),
+    ).toThrowError(LLMProviderError);
   });
 });

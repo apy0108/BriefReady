@@ -53,10 +53,15 @@ export function App({ understandingService, discoveryService, analysisService }:
 
       {workspace.activeSection === 'analysis' ? (
         <AnalysisPage
+          stageStatus={workspace.stageStatus}
           liveContext={workspace.liveContext}
           liveDiscovery={workspace.liveDiscovery}
           isDiscovering={workspace.isDiscovering}
           discoveryError={workspace.discoveryError}
+          userEdits={workspace.userEdits}
+          deepEditNotices={workspace.deepEditNotices}
+          onUpdateUserEdit={workspace.updateUserEdit}
+          onDismissDeepNotices={workspace.dismissDeepEditNotices}
           onRunDiscovery={() => void workspace.runRequirementDiscovery()}
           analysis={workspace.sourceAnalysis}
           onNavigate={workspace.setActiveSection}

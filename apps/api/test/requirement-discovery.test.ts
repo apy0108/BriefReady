@@ -472,4 +472,85 @@ describe('POST /api/requirement-discovery — integrity, validation & error hand
     expect(spy.mock.calls[1]?.[0].maxOutputTokens).toBe(6144);
     expect(spy.mock.calls[1]?.[0].systemInstruction).toContain('DEEP ANALYSIS MODE');
   });
+
+  it('validates and deterministically verifies optional contradictions and risksAndConstraints', async () => {
+    const request =
+      'Build a simple one-page site with full multi-vendor marketplace checkout, delivered in 3 days.';
+    const raw = {
+      discoveredRequirements: [
+        makeReq({
+          id: 'r1',
+          title: 'Multi-vendor checkout',
+          status: 'unclear',
+          basis: 'explicit',
+          evidence: { quote: 'multi-vendor marketplace checkout', source: 'original_request' },
+        }),
+      ],
+      importantDecisions: ['Confirm actual scope vs. delivery timeline.'],
+      dependencyInsights: [],
+      contradictions: [
+        {
+          id: 'tmp-c1',
+          title: 'Simple scope vs. marketplace complexity',
+          description: 'Request asks for a simple one-page site and a multi-vendor marketplace.',
+          evidenceQuotes: [
+            'simple one-page site',
+            'fabricated quote that is not in request',
+            'delivered in 3 days',
+          ],
+          severity: 'high',
+          resolutionNeeded: 'Confirm MVP scope and realistic schedule.',
+        },
+      ],
+      risksAndConstraints: [
+        {
+          id: 'tmp-r1',
+          title: 'Compressed 3-day schedule',
+          kind: 'constraint',
+          description: 'Three days is unusually tight for payment and vendor workflows.',
+          severity: 'high',
+          basis: 'explicit',
+          evidence: { quote: 'delivered in 3 days', source: 'original_request' },
+          mitigationSuggestion: 'Phase delivery into MVP and later releases.',
+        },
+        {
+          id: 'tmp-r2',
+          title: 'Unverified regulatory risk',
+          kind: 'risk',
+          description: 'Potential payment compliance review.',
+          severity: 'medium',
+          basis: 'explicit',
+          evidence: { quote: 'PCI-DSS Level 1 audit', source: 'original_request' },
+          mitigationSuggestion: 'Check with payment provider.',
+        },
+      ],
+    };
+
+    const app = createApp({ llmProvider: makeProvider(JSON.stringify(raw)) });
+    const res = await app.request('/api/requirement-discovery', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        originalRequest: request,
+        projectContext: makeContext(),
+        analysisMode: 'deep',
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const parsed = requirementDiscoveryResponseSchema.parse(await res.json());
+    expect(parsed.data.contradictions).toHaveLength(1);
+    expect(parsed.data.contradictions?.[0]?.id).toBe('CON-001');
+    expect(parsed.data.contradictions?.[0]?.evidenceQuotes).toEqual([
+      'simple one-page site',
+      'delivered in 3 days',
+    ]);
+    expect(parsed.data.risksAndConstraints).toHaveLength(2);
+    expect(parsed.data.risksAndConstraints?.[0]?.id).toBe('RSK-001');
+    expect(parsed.data.risksAndConstraints?.[0]?.evidence?.quote).toBe('delivered in 3 days');
+    expect(parsed.data.risksAndConstraints?.[1]?.id).toBe('RSK-002');
+    expect(parsed.data.risksAndConstraints?.[1]?.basis).toBe('inferred');
+    expect(parsed.data.risksAndConstraints?.[1]?.evidence).toBeNull();
+    expect(parsed.data.meta.unverifiedEvidenceDowngrades).toBe(2);
+  });
 });

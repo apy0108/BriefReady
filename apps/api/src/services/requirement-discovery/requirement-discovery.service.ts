@@ -119,6 +119,12 @@ export class RequirementDiscoveryService {
       discoverySummary: normalized.discoverySummary,
       importantDecisions: normalized.importantDecisions,
       dependencyInsights: normalized.dependencyInsights,
+      ...(normalized.contradictions !== undefined
+        ? { contradictions: normalized.contradictions }
+        : {}),
+      ...(normalized.risksAndConstraints !== undefined
+        ? { risksAndConstraints: normalized.risksAndConstraints }
+        : {}),
       discoveryWarnings: normalized.discoveryWarnings,
       meta: {
         analysisMode,

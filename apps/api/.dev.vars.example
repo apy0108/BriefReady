@@ -4,13 +4,20 @@
 # Required for Phase 3+ live Google Gemini API integration
 GEMINI_API_KEY=
 
-# Optional model override (do not switch without verifying GET /v1beta/models
-# and structured-output support for the target model)
-GEMINI_MODEL=gemini-3.8-flash
+# Stage 1 — Fast Project Understanding (Flash-Lite, omits thinkingConfig by default)
+GEMINI_FAST_MODEL=gemini-3.5-flash-lite
+# GEMINI_FAST_THINKING_LEVEL=
+GEMINI_FAST_TIMEOUT_MS=20000
 
-# Optional overall deadline in milliseconds across initial attempt + bounded retry
-# (1000–60000, default 20000; frontend client timeout defaults to 28000)
-GEMINI_TIMEOUT_MS=20000
+# Stage 2 — Deep Requirement Analysis (Helium, LOW thinking level, manual trigger)
+GEMINI_DEEP_MODEL=gemini-helium
+GEMINI_DEEP_THINKING_LEVEL=LOW
+GEMINI_DEEP_TIMEOUT_MS=120000
+
+# Legacy fallback overrides (optional)
+# GEMINI_MODEL=gemini-helium
+# GEMINI_THINKING_LEVEL=LOW
+# GEMINI_TIMEOUT_MS=20000
 
 # Comma-separated list of allowed CORS origins
 ALLOWED_ORIGINS=http://localhost:5173

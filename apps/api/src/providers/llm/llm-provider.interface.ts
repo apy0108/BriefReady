@@ -1,5 +1,6 @@
 export type LLMErrorCode =
   | 'LLM_NOT_CONFIGURED'
+  | 'LLM_INVALID_CONFIG'
   | 'LLM_AUTH_ERROR'
   | 'LLM_RATE_LIMITED'
   | 'LLM_NETWORK_ERROR'

@@ -1,6 +1,6 @@
 import type { APIErrorResponse, RequirementDiscoveryResponse } from '@briefready/shared-types';
 import { Hono } from 'hono';
-import { type AppEnv, getGeminiConfig } from '../config/env.js';
+import { type AppEnv, getDeepGeminiConfig } from '../config/env.js';
 import { GeminiProvider } from '../providers/llm/gemini.provider.js';
 import type { LLMProvider } from '../providers/llm/llm-provider.interface.js';
 import { RequirementDiscoveryService } from '../services/requirement-discovery/requirement-discovery.service.js';
@@ -79,10 +79,11 @@ export function createRequirementDiscoveryRoutes(injectedProvider?: LLMProvider)
     const provider =
       injectedProvider ??
       (() => {
-        const config = getGeminiConfig(c.env);
+        const config = getDeepGeminiConfig(c.env);
         return new GeminiProvider({
           apiKey: config.apiKey,
           model: config.model,
+          thinkingLevel: config.thinkingLevel,
           timeoutMs: config.timeoutMs,
         });
       })();

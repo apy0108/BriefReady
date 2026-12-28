@@ -1,4 +1,9 @@
-import type { DependencyInsight, DiscoveredRequirement } from '@briefready/shared-types';
+import type {
+  DependencyInsight,
+  DiscoveredRequirement,
+  RequirementContradiction,
+  RiskOrConstraint,
+} from '@briefready/shared-types';
 
 export type {
   AnalysisMode,
@@ -8,17 +13,22 @@ export type {
   DiscoveryImportance,
   DiscoveryStatus,
   DiscoverySummary,
+  FindingSeverity,
   ProjectContext,
+  RequirementContradiction,
   RequirementDiscoveryData,
   RequirementDiscoveryMeta,
   RequirementDiscoveryRequest,
   RequirementDiscoveryResponse,
   RequirementEvidence,
   RequirementType,
+  RiskOrConstraint,
 } from '@briefready/shared-types';
 
 export interface RawRequirementDiscoveryOutput {
   discoveredRequirements: DiscoveredRequirement[];
   importantDecisions: string[];
   dependencyInsights: DependencyInsight[];
+  contradictions?: RequirementContradiction[];
+  risksAndConstraints?: RiskOrConstraint[];
 }

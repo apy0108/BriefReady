@@ -105,6 +105,28 @@ const SAMPLE_DISCOVERY_DATA: RequirementDiscoveryData = {
       isSuggested: true,
     },
   ],
+  contradictions: [
+    {
+      id: 'CON-001',
+      title: 'Instant diagnosis vs. expert review',
+      description: 'Offline speed and mandatory human review may conflict.',
+      evidenceQuotes: ['upload crop images'],
+      severity: 'medium',
+      resolutionNeeded: 'Clarify whether results show before agronomist sign-off.',
+    },
+  ],
+  risksAndConstraints: [
+    {
+      id: 'RSK-001',
+      title: 'Field image quality variability',
+      kind: 'risk',
+      description: 'Low light or blur may reduce classification reliability.',
+      severity: 'high',
+      basis: 'inferred',
+      evidence: null,
+      mitigationSuggestion: 'Show photo framing guidance during upload.',
+    },
+  ],
   discoveryWarnings: [],
   meta: {
     analysisMode: 'essential',
@@ -195,10 +217,14 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
     expect(screen.getByText('Target platform')).toBeInTheDocument();
   });
 
-  it('runs Phase 4 Requirement Discovery from live Phase 3 context and displays results', async () => {
+  it('runs Phase 4 Deep Analysis manually (not auto-triggered), shows contradictions/risks, and separates Preliminary vs Deep tabs', async () => {
     const user = userEvent.setup();
+    const discoverSpy = vi.fn().mockResolvedValue(SAMPLE_DISCOVERY_DATA);
     render(
-      <App understandingService={makeLiveService()} discoveryService={makeDiscoveryService()} />,
+      <App
+        understandingService={makeLiveService()}
+        discoveryService={makeDiscoveryService(discoverSpy)}
+      />,
     );
 
     await user.type(
@@ -211,7 +237,10 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
       name: 'AI-Powered Agricultural Disease Detection Platform',
     });
 
-    await user.click(screen.getByRole('button', { name: /discover requirements/i }));
+    // Stage 2 MUST NOT run automatically.
+    expect(discoverSpy).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: /^run deep analysis$/i }));
 
     expect(await screen.findByRole('heading', { name: 'Leaf image upload' })).toBeVisible();
     expect(
@@ -219,6 +248,111 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
     ).toBeVisible();
     expect(screen.getByText('Confirm crop species and agronomist review process.')).toBeVisible();
     expect(screen.getByText('Advice validation depends on captured crop images.')).toBeVisible();
+    expect(screen.getByText('Instant diagnosis vs. expert review')).toBeVisible();
+    expect(screen.getByText('Field image quality variability')).toBeVisible();
+    expect(discoverSpy).toHaveBeenCalledTimes(1);
+
+    // Switching to Preliminary preserves Stage 1 findings independently.
+    await user.click(screen.getByRole('tab', { name: /preliminary \(stage 1\)/i }));
+    expect(
+      screen.getByRole('heading', { name: 'AI-Powered Agricultural Disease Detection Platform' }),
+    ).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Leaf image upload' })).not.toBeInTheDocument();
+
+    // Switching to Deep shows Stage 2 findings.
+    await user.click(screen.getByRole('tab', { name: /deep \(stage 2\)/i }));
+    expect(screen.getByRole('heading', { name: 'Leaf image upload' })).toBeVisible();
+  });
+
+  it('preserves Stage 1 on Stage 2 failure and retries Stage 2 without re-calling Stage 1', async () => {
+    const user = userEvent.setup();
+    const understandSpy = vi.fn().mockResolvedValue(SAMPLE_LIVE_CONTEXT);
+    const discoverSpy = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('API request limit reached. Please try again later.'))
+      .mockResolvedValueOnce(SAMPLE_DISCOVERY_DATA);
+
+    render(
+      <App
+        understandingService={makeLiveService(understandSpy)}
+        discoveryService={makeDiscoveryService(discoverSpy)}
+      />,
+    );
+
+    await user.type(
+      screen.getByLabelText(/client project request/i),
+      'Build a platform where farmers can upload crop images and identify plant diseases using AI.',
+    );
+    await user.click(screen.getByRole('button', { name: /analyse request/i }));
+    await screen.findByRole('heading', {
+      name: 'AI-Powered Agricultural Disease Detection Platform',
+    });
+
+    await user.click(screen.getByRole('button', { name: /^run deep analysis$/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /api request limit reached/i,
+    );
+    // Stage 1 stays visible and intact!
+    expect(
+      screen.getByRole('heading', { name: 'AI-Powered Agricultural Disease Detection Platform' }),
+    ).toBeVisible();
+    expect(understandSpy).toHaveBeenCalledTimes(1);
+
+    // Retry deep analysis manually without re-calling Stage 1.
+    const retryButtons = screen.getAllByRole('button', { name: /retry deep analysis/i });
+    await user.click(retryButtons[0]!);
+
+    expect(await screen.findByRole('heading', { name: 'Leaf image upload' })).toBeVisible();
+    expect(understandSpy).toHaveBeenCalledTimes(1);
+    expect(discoverSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('preserves user edits made while Stage 2 is running and prevents duplicate submissions', async () => {
+    const user = userEvent.setup();
+    let resolveStage2!: (value: RequirementDiscoveryData) => void;
+    const discoverSpy = vi.fn().mockImplementation(
+      () =>
+        new Promise<RequirementDiscoveryData>((resolve) => {
+          resolveStage2 = resolve;
+        }),
+    );
+
+    render(
+      <App
+        understandingService={makeLiveService()}
+        discoveryService={makeDiscoveryService(discoverSpy)}
+      />,
+    );
+
+    await user.type(
+      screen.getByLabelText(/client project request/i),
+      'Build a platform where farmers can upload crop images and identify plant diseases using AI.',
+    );
+    await user.click(screen.getByRole('button', { name: /analyse request/i }));
+    await screen.findByRole('heading', {
+      name: 'AI-Powered Agricultural Disease Detection Platform',
+    });
+
+    const deepButton = screen.getByRole('button', { name: /^run deep analysis$/i });
+    await user.click(deepButton);
+
+    // Duplicate click while running must not trigger another call.
+    const runningButton = screen.getByRole('button', { name: /running deep analysis/i });
+    expect(runningButton).toBeDisabled();
+    expect(discoverSpy).toHaveBeenCalledTimes(1);
+
+    // Edit working notes while Stage 2 is still in flight.
+    const notes = screen.getByLabelText(/working notes/i);
+    await user.type(notes, 'Client confirmed pilot runs in Nashik.');
+
+    resolveStage2(SAMPLE_DISCOVERY_DATA);
+
+    expect(await screen.findByRole('heading', { name: 'Leaf image upload' })).toBeVisible();
+    expect(screen.getByLabelText(/working notes/i)).toHaveValue(
+      'Client confirmed pilot runs in Nashik.',
+    );
+    expect(screen.getByText(/your edits were preserved/i)).toBeVisible();
   });
 
   it('shows API error message when project understanding fails', async () => {

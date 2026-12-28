@@ -178,4 +178,56 @@ describe('Frontend API client', () => {
       message: 'The analysis request exceeded its time limit.',
     });
   });
+
+  it('uses separate deepRequestTimeoutMs for Stage 2 discovery requests', async () => {
+    const mockFetch = vi.fn<typeof fetch>().mockImplementation(
+      (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            const err = new Error('Aborted');
+            err.name = 'AbortError';
+            reject(err);
+          });
+        }),
+    );
+
+    const client = createApiClient({
+      baseUrl: 'http://localhost:8787',
+      requestTimeoutMs: 5_000,
+      deepRequestTimeoutMs: 25,
+      fetchFn: mockFetch,
+    });
+
+    await expect(
+      client.discoverRequirements({
+        originalRequest: 'Build a simple bookmark manager for solo designers.',
+        projectContext: {
+          projectTitle: 'Bookmark Manager',
+          projectType: 'Web application',
+          domain: 'Productivity',
+          subdomain: null,
+          primaryObjective: {
+            description: 'Save bookmarks.',
+            problemAddressed: null,
+            intendedOutcome: null,
+            basis: 'explicit',
+            evidence: 'bookmark manager',
+          },
+          targetUsers: [],
+          secondaryUsers: [],
+          stakeholders: [],
+          primaryWorkflows: [],
+          coreConcepts: [],
+          projectCharacteristics: [],
+          contextualConsiderations: [],
+          unknowns: [],
+        },
+        analysisMode: 'essential',
+      }),
+    ).rejects.toMatchObject({
+      code: 'LLM_TIMEOUT',
+      statusCode: 504,
+      message: 'The analysis request exceeded its time limit.',
+    });
+  });
 });

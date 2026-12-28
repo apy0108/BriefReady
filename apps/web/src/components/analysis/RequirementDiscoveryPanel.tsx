@@ -155,15 +155,15 @@ export function RequirementDiscoveryPanel({
   }, [discovery, filter]);
 
   return (
-    <section className="space-y-4 border-t border-border pt-6" aria-label="Requirement Discovery">
+    <section className="space-y-4 border-t border-border pt-6" aria-label="Deep Requirement Analysis">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold tracking-tight text-foreground">
-            Requirement Discovery
+            Deep Requirement Analysis (Stage 2)
           </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Dynamically identifies confirmed requirements, unclear expectations, missing decisions,
-            and dependencies from your Phase 3 project context.
+            Uses additional AI processing to discover non-obvious requirements, missing decisions,
+            dependencies, contradictions, and risks. May take longer than preliminary analysis.
           </p>
         </div>
 
@@ -171,10 +171,16 @@ export function RequirementDiscoveryPanel({
           {isDiscovering ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              <span>Discovering requirements…</span>
+              <span>Running Deep Analysis…</span>
             </>
           ) : (
-            <span>{discovery ? 'Re-run Discovery' : 'Discover Requirements'}</span>
+            <span>
+              {discoveryError
+                ? 'Retry Deep Analysis'
+                : discovery
+                  ? 'Re-run Deep Analysis'
+                  : 'Run Deep Analysis'}
+            </span>
           )}
         </Button>
       </div>
@@ -182,18 +188,29 @@ export function RequirementDiscoveryPanel({
       {discoveryError ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-md border border-missing-border bg-missing-bg px-3.5 py-2.5 text-xs text-missing"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-missing-border bg-missing-bg px-3.5 py-2.5 text-xs text-missing"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{discoveryError}</span>
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>
+              {discoveryError} Your preliminary Stage 1 analysis remains available and unchanged.
+            </span>
+          </div>
+          {!isDiscovering ? (
+            <Button type="button" variant="outline" size="sm" onClick={onRunDiscovery}>
+              Retry Deep Analysis
+            </Button>
+          ) : null}
         </div>
       ) : null}
 
       {!discovery ? (
         <Card>
           <CardContent className="p-5 text-xs text-muted-foreground">
-            Click <strong className="text-foreground">Discover Requirements</strong> to run the
-            Phase 4 Dynamic Requirement Discovery Engine against this project context.
+            Preliminary analysis (Stage 1) is ready. Click{' '}
+            <strong className="text-foreground">Run Deep Analysis</strong> only when you want deeper
+            requirement discovery, contradiction detection, and risk/constraint analysis. Deep
+            analysis uses additional AI quota and may take longer to finish.
           </CardContent>
         </Card>
       ) : (
@@ -316,6 +333,88 @@ export function RequirementDiscoveryPanel({
               </CardContent>
             </Card>
           </div>
+
+          {discovery.contradictions && discovery.contradictions.length > 0 ? (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm font-semibold">Detected Contradictions</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-2.5 text-xs">
+                {discovery.contradictions.map((item) => (
+                  <div
+                    key={item.id}
+                    className="space-y-1.5 rounded-sm border border-unclear-border bg-unclear-bg px-3 py-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-foreground">{item.title}</span>
+                      <span className="rounded-sm border border-unclear-border bg-card px-1.5 py-0.5 text-[10px] font-medium capitalize text-unclear">
+                        {item.severity} severity
+                      </span>
+                    </div>
+                    <p className="text-muted-foreground">{item.description}</p>
+                    {item.evidenceQuotes.length > 0 ? (
+                      <ul className="space-y-1 pl-1">
+                        {item.evidenceQuotes.map((quote, idx) => (
+                          <li key={`${item.id}-q-${idx}`} className="flex items-start gap-1.5">
+                            <Quote className="mt-0.5 h-3 w-3 shrink-0 text-unclear" aria-hidden="true" />
+                            <span className="text-foreground">“{quote}”</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                    <p className="text-foreground">
+                      <span className="font-medium">Resolution needed: </span>
+                      <span className="text-muted-foreground">{item.resolutionNeeded}</span>
+                    </p>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          ) : null}
+
+          {discovery.risksAndConstraints && discovery.risksAndConstraints.length > 0 ? (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm font-semibold">Risks &amp; Constraints</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-2.5 text-xs">
+                {discovery.risksAndConstraints.map((item) => (
+                  <div
+                    key={item.id}
+                    className="space-y-1.5 rounded-sm border border-border bg-background px-3 py-2"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-foreground">{item.title}</span>
+                      <span className="rounded-sm border border-border bg-surface-subtle px-1.5 py-0.5 text-[10px] font-medium capitalize text-muted-foreground">
+                        {item.kind}
+                      </span>
+                      <span className="rounded-sm border border-border bg-card px-1.5 py-0.5 text-[10px] font-medium capitalize text-muted-foreground">
+                        {item.severity}
+                      </span>
+                      <span className="ml-auto text-[10px] font-medium capitalize text-muted-foreground">
+                        {item.basis}
+                      </span>
+                    </div>
+                    <p className="text-muted-foreground">{item.description}</p>
+                    {item.evidence ? (
+                      <div className="flex items-start gap-1.5 text-foreground">
+                        <Quote className="mt-0.5 h-3 w-3 shrink-0 text-confirmed" aria-hidden="true" />
+                        <span>“{item.evidence.quote}”</span>
+                      </div>
+                    ) : null}
+                    {item.mitigationSuggestion ? (
+                      <p className="text-muted-foreground">
+                        <span className="font-medium text-foreground">
+                          Mitigation (suggested):{' '}
+                        </span>
+                        {item.mitigationSuggestion}
+                      </p>
+                    ) : null}
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          ) : null}
 
           <div className="space-y-2.5">
             {filtered.length === 0 ? (
