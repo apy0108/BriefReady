@@ -1,16 +1,23 @@
 import {
   apiErrorResponseSchema,
   generateProjectBriefResponseSchema,
+  generateProjectDeliveryResponseSchema,
+  getPipelineJobResponseSchema,
   healthResponseSchema,
   prioritiseRequirementsResponseSchema,
   projectUnderstandingResponseSchema,
   refineRequirementsResponseSchema,
   requirementDiscoveryResponseSchema,
+  resumePipelineJobResponseSchema,
+  startPipelineJobResponseSchema,
   verifyEvidenceResponseSchema,
 } from '@briefready/schemas';
 import type {
   GenerateProjectBriefRequest,
+  GenerateProjectDeliveryRequest,
+  PipelineJob,
   PrioritiseRequirementsRequest,
+  ProjectDeliveryReport,
   ProjectUnderstandingData,
   ProjectUnderstandingRequest,
   RefineRequirementsRequest,
@@ -18,6 +25,8 @@ import type {
   RequirementDiscoveryRequest,
   RequirementPrioritisationReport,
   RequirementRefinementReport,
+  ResumePipelineJobRequest,
+  StartPipelineJobRequest,
   StructuredProjectBrief,
   VerificationAuditReport,
   VerifyEvidenceRequest,
@@ -724,6 +733,199 @@ export function createApiClient(options: ApiClientOptions = {}) {
     return parsed.data.data;
   }
 
+  async function generateProjectDelivery(
+    request: GenerateProjectDeliveryRequest,
+    externalSignal?: AbortSignal,
+  ): Promise<ProjectDeliveryReport> {
+    const timeoutController = new AbortController();
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      timeoutController.abort();
+    }, deepRequestTimeoutMs);
+
+    const onExternalAbort = () => timeoutController.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        clearTimeout(timeoutId);
+        timeoutController.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
+    let response: Response;
+    try {
+      response = await fetchFn(`${baseUrl}/api/v1/analyses/generate-project-delivery`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(request),
+        signal: timeoutController.signal,
+      });
+    } catch (error) {
+      if (timedOut) {
+        throw new ApiClientError(
+          'Project delivery generation exceeded its time limit.',
+          'LLM_TIMEOUT',
+          504,
+        );
+      }
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw error;
+      }
+      throw new ApiClientError(
+        'Unable to reach the BriefReady API. Check that the backend server is running.',
+        'NETWORK_ERROR',
+        0,
+      );
+    } finally {
+      clearTimeout(timeoutId);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+    }
+
+    let json: unknown;
+    try {
+      json = await response.json();
+    } catch {
+      throw new ApiClientError(
+        `API returned a non-JSON response (status ${response.status}).`,
+        'INVALID_RESPONSE',
+        response.status,
+      );
+    }
+
+    if (!response.ok) {
+      const errorParsed = apiErrorResponseSchema.safeParse(json);
+      if (errorParsed.success) {
+        const { code, statusCode, message } = errorParsed.data.error;
+        throw new ApiClientError(
+          getFriendlyErrorMessage(code, statusCode, message),
+          code,
+          statusCode,
+        );
+      }
+      throw new ApiClientError(
+        getFriendlyErrorMessage(
+          'API_ERROR',
+          response.status,
+          `Request failed with status ${response.status}.`,
+        ),
+        'API_ERROR',
+        response.status,
+      );
+    }
+
+    const parsed = generateProjectDeliveryResponseSchema.safeParse(json);
+    if (!parsed.success) {
+      throw new ApiClientError(
+        'The generated delivery report did not match the expected schema.',
+        'INVALID_SCHEMA',
+        502,
+      );
+    }
+
+    return parsed.data.data;
+  }
+
+  async function startPipelineJob(
+    request: StartPipelineJobRequest,
+    signal?: AbortSignal,
+  ): Promise<PipelineJob> {
+    const response = await fetchFn(`${baseUrl}/api/v1/pipeline/jobs`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(request),
+      signal,
+    });
+    const json: unknown = await response.json();
+    if (!response.ok) {
+      const errorParsed = apiErrorResponseSchema.safeParse(json);
+      if (errorParsed.success) {
+        const { code, statusCode, message } = errorParsed.data.error;
+        throw new ApiClientError(
+          getFriendlyErrorMessage(code, statusCode, message),
+          code,
+          statusCode,
+        );
+      }
+      throw new ApiClientError(`Request failed with status ${response.status}.`, 'API_ERROR', response.status);
+    }
+    const parsed = startPipelineJobResponseSchema.safeParse(json);
+    if (!parsed.success) {
+      throw new ApiClientError('Invalid pipeline job response.', 'INVALID_SCHEMA', 502);
+    }
+    return parsed.data.data;
+  }
+
+  async function getPipelineJob(jobId: string, signal?: AbortSignal): Promise<PipelineJob> {
+    const response = await fetchFn(`${baseUrl}/api/v1/pipeline/jobs/${encodeURIComponent(jobId)}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal,
+    });
+    const json: unknown = await response.json();
+    if (!response.ok) {
+      const errorParsed = apiErrorResponseSchema.safeParse(json);
+      if (errorParsed.success) {
+        const { code, statusCode, message } = errorParsed.data.error;
+        throw new ApiClientError(
+          getFriendlyErrorMessage(code, statusCode, message),
+          code,
+          statusCode,
+        );
+      }
+      throw new ApiClientError(`Request failed with status ${response.status}.`, 'API_ERROR', response.status);
+    }
+    const parsed = getPipelineJobResponseSchema.safeParse(json);
+    if (!parsed.success) {
+      throw new ApiClientError('Invalid pipeline status response.', 'INVALID_SCHEMA', 502);
+    }
+    return parsed.data.data;
+  }
+
+  async function resumePipelineJob(
+    jobId: string,
+    request: ResumePipelineJobRequest,
+    signal?: AbortSignal,
+  ): Promise<PipelineJob> {
+    const response = await fetchFn(
+      `${baseUrl}/api/v1/pipeline/jobs/${encodeURIComponent(jobId)}/resume`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(request),
+        signal,
+      },
+    );
+    const json: unknown = await response.json();
+    if (!response.ok) {
+      const errorParsed = apiErrorResponseSchema.safeParse(json);
+      if (errorParsed.success) {
+        const { code, statusCode, message } = errorParsed.data.error;
+        throw new ApiClientError(
+          getFriendlyErrorMessage(code, statusCode, message),
+          code,
+          statusCode,
+        );
+      }
+      throw new ApiClientError(`Request failed with status ${response.status}.`, 'API_ERROR', response.status);
+    }
+    const parsed = resumePipelineJobResponseSchema.safeParse(json);
+    if (!parsed.success) {
+      throw new ApiClientError('Invalid pipeline resume response.', 'INVALID_SCHEMA', 502);
+    }
+    return parsed.data.data;
+  }
+
   return {
     baseUrl,
     checkHealth,
@@ -733,6 +935,10 @@ export function createApiClient(options: ApiClientOptions = {}) {
     refineRequirements,
     prioritiseRequirements,
     generateProjectBrief,
+    generateProjectDelivery,
+    startPipelineJob,
+    getPipelineJob,
+    resumePipelineJob,
   };
 }
 

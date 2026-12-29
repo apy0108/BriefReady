@@ -1,7 +1,17 @@
 # Backend secrets & local development variables (Cloudflare Workers)
 # Copy this file to .dev.vars for local development. Never commit .dev.vars.
+# Restart `wrangler dev` after editing .dev.vars.
 
-# Required for Phase 3+ live Google Gemini API integration
+# ---------------------------------------------------------------------------
+# Provider selector: "gemini" (default) | "openai-compatible"
+# Switching providers requires NO code changes — only environment variables.
+# No automatic cross-provider fallback is performed.
+# ---------------------------------------------------------------------------
+LLM_PROVIDER=gemini
+
+# ---------------------------------------------------------------------------
+# Option 1 — Google Gemini (when LLM_PROVIDER=gemini)
+# ---------------------------------------------------------------------------
 GEMINI_API_KEY=
 
 # Stage 1 — Fast Project Understanding (Flash-Lite, omits thinkingConfig by default)
@@ -9,7 +19,7 @@ GEMINI_FAST_MODEL=gemini-3.5-flash-lite
 # GEMINI_FAST_THINKING_LEVEL=
 GEMINI_FAST_TIMEOUT_MS=20000
 
-# Stage 2 — Deep Requirement Analysis (Helium, LOW thinking level, manual trigger)
+# Stage 2 & Phases 4/6/7/8/9 — Deep Analysis (Helium, LOW thinking level)
 GEMINI_DEEP_MODEL=gemini-helium
 GEMINI_DEEP_THINKING_LEVEL=LOW
 GEMINI_DEEP_TIMEOUT_MS=120000
@@ -18,6 +28,36 @@ GEMINI_DEEP_TIMEOUT_MS=120000
 # GEMINI_MODEL=gemini-helium
 # GEMINI_THINKING_LEVEL=LOW
 # GEMINI_TIMEOUT_MS=20000
+
+# ---------------------------------------------------------------------------
+# Option 2 — Generic OpenAI-Compatible Provider (when LLM_PROVIDER=openai-compatible)
+# Supported JSON modes: json_object (default) | json_schema | prompt_only
+# Optional per-stage overrides: LLM_FAST_MODEL, LLM_DEEP_MODEL
+# Optional caps: LLM_MAX_OUTPUT_TOKENS, LLM_INCLUDE_TEMPERATURE=true|false
+# ---------------------------------------------------------------------------
+# Example A — Groq
+# LLM_PROVIDER=openai-compatible
+# LLM_BASE_URL=https://api.groq.com/openai/v1
+# LLM_API_KEY=your_groq_api_key
+# LLM_MODEL=llama-3.3-70b-versatile
+# LLM_JSON_MODE=json_object
+# LLM_TIMEOUT_MS=60000
+
+# Example B — OpenRouter
+# LLM_PROVIDER=openai-compatible
+# LLM_BASE_URL=https://openrouter.ai/api/v1
+# LLM_API_KEY=your_openrouter_api_key
+# LLM_MODEL=openai/gpt-4o-mini
+# LLM_JSON_MODE=json_object
+# LLM_TIMEOUT_MS=90000
+
+# Example C — Together AI
+# LLM_PROVIDER=openai-compatible
+# LLM_BASE_URL=https://api.together.xyz/v1
+# LLM_API_KEY=your_together_api_key
+# LLM_MODEL=meta-llama/Llama-3.3-70B-Instruct-Turbo
+# LLM_JSON_MODE=json_object
+# LLM_TIMEOUT_MS=90000
 
 # Comma-separated list of allowed CORS origins
 ALLOWED_ORIGINS=http://localhost:5173

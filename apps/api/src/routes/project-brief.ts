@@ -1,8 +1,8 @@
 import { generateProjectBriefRequestSchema } from '@briefready/schemas';
 import type { APIErrorResponse, GenerateProjectBriefResponse } from '@briefready/shared-types';
 import { Hono } from 'hono';
-import { type AppEnv, getDeepGeminiConfig } from '../config/env.js';
-import { GeminiProvider } from '../providers/llm/gemini.provider.js';
+import type { AppEnv } from '../config/env.js';
+import { createLLMProvider } from '../providers/llm/llm-provider.factory.js';
 import type { LLMProvider } from '../providers/llm/llm-provider.interface.js';
 import { ProjectBriefService } from '../services/project-brief/project-brief.service.js';
 
@@ -76,17 +76,7 @@ export function createProjectBriefRoutes(injectedProvider?: LLMProvider): Hono<A
       return c.json(payload, 400);
     }
 
-    const provider =
-      injectedProvider ??
-      (() => {
-        const config = getDeepGeminiConfig(c.env);
-        return new GeminiProvider({
-          apiKey: config.apiKey,
-          model: config.model,
-          thinkingLevel: config.thinkingLevel,
-          timeoutMs: config.timeoutMs,
-        });
-      })();
+    const provider = injectedProvider ?? createLLMProvider(c.env, 'deep');
 
     const service = new ProjectBriefService(provider);
     const data = await service.generate(parsed.data, { requestId: c.get('requestId') });

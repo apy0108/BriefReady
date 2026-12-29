@@ -1,5 +1,13 @@
+import type {
+  DeliverableReviewState,
+  DoDReviewState,
+  ProjectDeliveryReport,
+  QuestionReviewState,
+  StructuredProjectBrief,
+} from '@briefready/shared-types';
 import { ListChecks, Plus } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
+import { ProjectDeliveryPanel } from '@/components/analysis/ProjectDeliveryPanel';
 import { CopyButton } from '@/components/common/CopyButton';
 import { DemoBanner } from '@/components/common/DemoBanner';
 import { EmptyState } from '@/components/common/EmptyState';
@@ -9,10 +17,34 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { useClipboard } from '@/hooks/useClipboard';
+import type { LiveContextState } from '@/hooks/useWorkspace';
 import { formatDeliverablesChecklist } from '@/lib/formatters';
 import type { Deliverable, PriorityLevel, ProjectAnalysis, WorkspaceSection } from '@/types/domain';
 
 export interface DeliverablesPageProps {
+  liveContext?: LiveContextState | null;
+  briefReport?: StructuredProjectBrief | null;
+  deliveryReport?: ProjectDeliveryReport | null;
+  deliveryOrigin?: 'pipeline' | 'manual' | null;
+  hasActivePipelineJob?: boolean;
+  isGeneratingDelivery?: boolean;
+  deliveryError?: string | null;
+  deliverableReviews?: Record<string, DeliverableReviewState>;
+  questionReviews?: Record<string, QuestionReviewState>;
+  dodReviews?: Record<string, DoDReviewState>;
+  onRunDelivery?: () => void;
+  onUpdateDeliverableReview?: (
+    deliverableId: string,
+    patch: Partial<Omit<DeliverableReviewState, 'updatedAt'>>,
+  ) => void;
+  onUpdateQuestionReview?: (
+    questionId: string,
+    patch: Partial<Omit<QuestionReviewState, 'updatedAt'>>,
+  ) => void;
+  onUpdateDoDReview?: (
+    dodItemId: string,
+    patch: Partial<Omit<DoDReviewState, 'updatedAt'>>,
+  ) => void;
   analysis: ProjectAnalysis | null;
   deliverables: Deliverable[];
   onToggle: (id: string) => void;
@@ -25,6 +57,20 @@ export interface DeliverablesPageProps {
 }
 
 export function DeliverablesPage({
+  liveContext,
+  briefReport,
+  deliveryReport = null,
+  deliveryOrigin = null,
+  hasActivePipelineJob = false,
+  isGeneratingDelivery = false,
+  deliveryError = null,
+  deliverableReviews = {},
+  questionReviews = {},
+  dodReviews = {},
+  onRunDelivery,
+  onUpdateDeliverableReview,
+  onUpdateQuestionReview,
+  onUpdateDoDReview,
   analysis,
   deliverables,
   onToggle,
@@ -45,6 +91,37 @@ export function DeliverablesPage({
     }
     return map;
   }, [analysis?.requirements]);
+
+  if (liveContext) {
+    if (!briefReport) {
+      return (
+        <EmptyState
+          icon={<ListChecks className="h-8 w-8" aria-hidden="true" />}
+          title="Generate Project Brief first"
+          description="Complete Phases 3–8 before generating the live deliverables specification."
+          actionLabel="Go to Project Brief"
+          onAction={() => onNavigate('brief')}
+        />
+      );
+    }
+    return (
+      <ProjectDeliveryPanel
+        initialTab="deliverables"
+        report={deliveryReport}
+        resultOrigin={deliveryOrigin}
+        hasActivePipelineJob={hasActivePipelineJob}
+        isGenerating={isGeneratingDelivery}
+        error={deliveryError}
+        deliverableReviews={deliverableReviews}
+        questionReviews={questionReviews}
+        dodReviews={dodReviews}
+        onGenerate={() => onRunDelivery?.()}
+        onUpdateDeliverableReview={(id, patch) => onUpdateDeliverableReview?.(id, patch)}
+        onUpdateQuestionReview={(id, patch) => onUpdateQuestionReview?.(id, patch)}
+        onUpdateDoDReview={(id, patch) => onUpdateDoDReview?.(id, patch)}
+      />
+    );
+  }
 
   if (!analysis) {
     return (

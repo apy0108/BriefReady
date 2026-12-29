@@ -63,18 +63,52 @@ export class RequirementRefinementService {
       analysisMode: input.analysisMode,
     });
 
+    const maxOutputTokens =
+      input.analysisMode === 'deep'
+        ? DEFAULT_REFINEMENT_DEEP_MAX_TOKENS
+        : DEFAULT_REFINEMENT_ESSENTIAL_MAX_TOKENS;
+    const requestStartedAt = new Date().toISOString();
     const startedAt = Date.now();
-    const llmResult = await this.llmProvider.generateStructuredJson({
-      requestId,
-      systemInstruction: prompt.systemInstruction,
-      userContent: prompt.userContent,
-      jsonSchema: REQUIREMENT_REFINEMENT_JSON_SCHEMA,
-      temperature: 0.1,
-      maxOutputTokens:
-        input.analysisMode === 'deep'
-          ? DEFAULT_REFINEMENT_DEEP_MAX_TOKENS
-          : DEFAULT_REFINEMENT_ESSENTIAL_MAX_TOKENS,
-    });
+    console.info(
+      JSON.stringify({
+        requestId,
+        provider: this.llmProvider.name,
+        model: this.llmProvider.model,
+        stage: 'requirement_refinement_start',
+        requestStartedAt,
+        analysisMode: input.analysisMode,
+        requirementCount: input.discoveryData.discoveredRequirements.length,
+        promptChars: prompt.systemInstruction.length + prompt.userContent.length,
+        maxOutputTokens,
+      }),
+    );
+
+    let llmResult;
+    try {
+      llmResult = await this.llmProvider.generateStructuredJson({
+        requestId,
+        systemInstruction: prompt.systemInstruction,
+        userContent: prompt.userContent,
+        jsonSchema: REQUIREMENT_REFINEMENT_JSON_SCHEMA,
+        temperature: 0.1,
+        maxOutputTokens,
+      });
+    } catch (err) {
+      console.warn(
+        JSON.stringify({
+          requestId,
+          provider: this.llmProvider.name,
+          model: this.llmProvider.model,
+          stage: 'requirement_refinement_provider_error',
+          requestStartedAt,
+          completedAt: new Date().toISOString(),
+          errorCategory: err instanceof LLMProviderError ? err.code : 'UNKNOWN_ERROR',
+          httpStatus: err instanceof LLMProviderError ? err.statusCode : null,
+          durationMs: Date.now() - startedAt,
+        }),
+      );
+      throw err;
+    }
 
     const textLength = llmResult.rawText.length;
     const hasText = llmResult.rawText.trim().length > 0;

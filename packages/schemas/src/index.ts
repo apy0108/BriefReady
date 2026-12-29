@@ -137,3 +137,40 @@ export {
   rawProjectBriefOutputSchema,
   structuredProjectBriefSchema,
 } from './project-brief.js';
+
+export {
+  clientClarificationQuestionSchema,
+  definitionOfDoneEntrySchema,
+  deliverableApprovalStatusSchema,
+  deliverableClassificationSchema,
+  deliverableCompletionConditionSchema,
+  deliverableDeliveryStatusSchema,
+  deliveryTraceabilityRowSchema,
+  dodCompletionStatusSchema,
+  dodLevelSchema,
+  dodVerificationMethodSchema,
+  duplicateDeliverableCandidateSchema,
+  duplicateQuestionCandidateSchema,
+  generateProjectDeliveryRequestSchema,
+  generateProjectDeliveryResponseSchema,
+  projectDeliverableSchema,
+  projectDeliveryReportSchema,
+  questionPrioritySchema,
+  questionResponseStatusSchema,
+  type RawProjectDeliveryOutput,
+  rawProjectDeliveryOutputSchema,
+} from './project-delivery.js';
+
+export {
+  getPipelineJobResponseSchema,
+  pipelineJobSchema,
+  pipelineJobStatusSchema,
+  pipelinePhaseIdSchema,
+  pipelinePhaseResultsSchema,
+  pipelinePhaseStateSchema,
+  pipelinePhaseStatusSchema,
+  resumePipelineJobRequestSchema,
+  resumePipelineJobResponseSchema,
+  startPipelineJobRequestSchema,
+  startPipelineJobResponseSchema,
+} from './pipeline.js';

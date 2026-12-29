@@ -1,8 +1,8 @@
 import { refineRequirementsRequestSchema } from '@briefready/schemas';
 import type { APIErrorResponse, RefineRequirementsResponse } from '@briefready/shared-types';
 import { Hono } from 'hono';
-import { type AppEnv, getDeepGeminiConfig } from '../config/env.js';
-import { GeminiProvider } from '../providers/llm/gemini.provider.js';
+import type { AppEnv } from '../config/env.js';
+import { createLLMProvider } from '../providers/llm/llm-provider.factory.js';
 import type { LLMProvider } from '../providers/llm/llm-provider.interface.js';
 import { RequirementRefinementService } from '../services/requirement-refinement/requirement-refinement.service.js';
 
@@ -76,17 +76,7 @@ export function createRequirementRefinementRoutes(injectedProvider?: LLMProvider
       return c.json(payload, 400);
     }
 
-    const provider =
-      injectedProvider ??
-      (() => {
-        const config = getDeepGeminiConfig(c.env);
-        return new GeminiProvider({
-          apiKey: config.apiKey,
-          model: config.model,
-          thinkingLevel: config.thinkingLevel,
-          timeoutMs: config.timeoutMs,
-        });
-      })();
+    const provider = injectedProvider ?? createLLMProvider(c.env, 'deep');
 
     const service = new RequirementRefinementService(provider);
     const data = await service.refine(parsed.data, { requestId: c.get('requestId') });

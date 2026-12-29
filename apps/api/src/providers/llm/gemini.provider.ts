@@ -84,6 +84,7 @@ interface DiagnosticLogEntry {
   candidateCount: number | null;
   hasText: boolean | null;
   errorCategory: string;
+  abortedBy?: 'application_timeout' | 'caller_abort' | null;
   durationMs: number;
   retryDelayMs: number | null;
   promptTokenCount?: number;
@@ -354,6 +355,7 @@ export class GeminiProvider implements LLMProvider {
             candidateCount: null,
             hasText: null,
             errorCategory: 'LLM_TIMEOUT',
+            abortedBy: 'application_timeout',
             durationMs,
             retryDelayMs: null,
           });

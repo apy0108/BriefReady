@@ -132,3 +132,43 @@ export type {
   GenerateProjectBriefResponse,
   StructuredProjectBrief,
 } from './project-brief.js';
+
+export type {
+  ClientClarificationQuestion,
+  DefinitionOfDoneEntry,
+  DeliverableApprovalStatus,
+  DeliverableClassification,
+  DeliverableCompletionCondition,
+  DeliverableDeliveryStatus,
+  DeliverableReviewState,
+  DeliveryTraceabilityRow,
+  DoDCompletionStatus,
+  DoDLevel,
+  DoDReviewState,
+  DoDVerificationMethod,
+  DuplicateDeliverableCandidate,
+  DuplicateQuestionCandidate,
+  GenerateProjectDeliveryRequest,
+  GenerateProjectDeliveryResponse,
+  ProjectDeliverable,
+  ProjectDeliveryReport,
+  ProjectDeliverySummary,
+  QuestionPriority,
+  QuestionResponseStatus,
+  QuestionReviewState,
+} from './project-delivery.js';
+
+export {
+  type GetPipelineJobResponse,
+  PIPELINE_PHASE_ORDER,
+  type PipelineJob,
+  type PipelineJobStatus,
+  type PipelinePhaseId,
+  type PipelinePhaseResults,
+  type PipelinePhaseState,
+  type PipelinePhaseStatus,
+  type ResumePipelineJobRequest,
+  type ResumePipelineJobResponse,
+  type StartPipelineJobRequest,
+  type StartPipelineJobResponse,
+} from './pipeline.js';

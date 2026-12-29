@@ -361,6 +361,20 @@ export function RequirementRefinementPanel({
         </Button>
       </div>
 
+      {isRefining ? (
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-md border border-border bg-surface-subtle px-3.5 py-2.5 text-xs text-muted-foreground"
+        >
+          <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-primary" aria-hidden="true" />
+          <span>
+            Refining requirements with Gemini — evaluating quality dimensions, duplicates,
+            atomicity, and acceptance criteria. Larger projects may take 1–2 minutes; existing
+            results stay preserved while this runs.
+          </span>
+        </div>
+      ) : null}
+
       {refinementError ? (
         <div
           role="alert"
@@ -368,7 +382,8 @@ export function RequirementRefinementPanel({
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
-            {refinementError} Your Phase 3, Phase 4, and Phase 5 results remain intact.
+            {refinementError} Your earlier project context, discovered requirements, and evidence
+            verification results remain intact.
           </span>
         </div>
       ) : null}

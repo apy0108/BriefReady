@@ -1,7 +1,7 @@
 import type { APIErrorResponse, ProjectUnderstandingResponse } from '@briefready/shared-types';
 import { Hono } from 'hono';
-import { type AppEnv, getFastGeminiConfig } from '../config/env.js';
-import { GeminiProvider } from '../providers/llm/gemini.provider.js';
+import type { AppEnv } from '../config/env.js';
+import { createLLMProvider } from '../providers/llm/llm-provider.factory.js';
 import type { LLMProvider } from '../providers/llm/llm-provider.interface.js';
 import { ProjectUnderstandingService } from '../services/project-understanding/project-understanding.service.js';
 import { projectUnderstandingRequestSchema } from '../validators/project-understanding.schema.js';
@@ -76,17 +76,7 @@ export function createProjectUnderstandingRoutes(injectedProvider?: LLMProvider)
       return c.json(payload, 400);
     }
 
-    const provider =
-      injectedProvider ??
-      (() => {
-        const config = getFastGeminiConfig(c.env);
-        return new GeminiProvider({
-          apiKey: config.apiKey,
-          model: config.model,
-          thinkingLevel: config.thinkingLevel,
-          timeoutMs: config.timeoutMs,
-        });
-      })();
+    const provider = injectedProvider ?? createLLMProvider(c.env, 'fast');
 
     const service = new ProjectUnderstandingService(provider);
     const data = await service.understand(parsed.data.projectRequest, parsed.data.analysisMode, {

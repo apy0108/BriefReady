@@ -17,7 +17,9 @@ export interface AnalyzePageProps {
   analysisError: string | null;
   onClearError: () => void;
   onSubmit: () => void;
-  onPreviewDemo: () => void;
+  recoveredJobId?: string | null;
+  onClearActiveAnalysis?: () => void;
+  onPreviewDemo?: () => void;
 }
 
 const MODE_OPTIONS: Array<{
@@ -51,7 +53,8 @@ export function AnalyzePage({
   analysisError,
   onClearError,
   onSubmit,
-  onPreviewDemo,
+  recoveredJobId = null,
+  onClearActiveAnalysis,
 }: AnalyzePageProps) {
   const [validationError, setValidationError] = useState<string | null>(null);
   const currentLength = rawRequest.length;
@@ -96,12 +99,30 @@ export function AnalyzePage({
       </div>
 
       <div className="rounded-md border border-border bg-card px-3.5 py-2.5 text-xs text-muted-foreground">
-        <strong className="font-medium text-foreground">Phase 3 Live AI Context:</strong> Clicking{' '}
-        <strong className="text-foreground">Analyse Request</strong> sends your request to the
-        backend <code className="text-[11px]">POST /api/project-understanding</code> endpoint
-        powered by Google Gemini API. Requirement discovery and brief generation are scheduled for
-        Phases 4–9.
+        <strong className="font-medium text-foreground">Live AI Analysis:</strong> Submitting your
+        request runs Google Gemini-powered project understanding followed by evidence-backed
+        requirement discovery, verification, refinement, prioritisation, project brief generation,
+        and delivery planning.
       </div>
+
+      {recoveredJobId ? (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900"
+        >
+          <p>
+            <strong>Recovered previous analysis</strong> (
+            <code className="font-mono text-[11px]">{recoveredJobId}</code>). The input below shows
+            its original request. Edit it and click <strong>Analyse Project</strong> to start a new
+            analysis, or clear this session without deleting saved history.
+          </p>
+          {onClearActiveAnalysis ? (
+            <Button type="button" variant="outline" size="sm" onClick={onClearActiveAnalysis}>
+              Clear / Start New Analysis
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
 
       <Card>
         <CardContent className="p-5 sm:p-6">
@@ -173,10 +194,10 @@ export function AnalyzePage({
               )}
             </div>
 
-            {/* Loadable curated demo examples */}
+            {/* Loadable sample project prompts (populate editable input for live Gemini analysis) */}
             <div className="space-y-2 border-t border-border pt-4">
               <p className="text-xs font-medium text-muted-foreground">
-                Try a sample project request (with evidence highlighting):
+                Quick-fill a sample project request:
               </p>
               <div className="flex flex-wrap gap-2">
                 {SAMPLE_PROJECT_PROMPTS.map((sample) => (
@@ -238,34 +259,15 @@ export function AnalyzePage({
               </div>
             </fieldset>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={isAnalyzing}
-                onClick={() => {
-                  const check = validateProjectRequest(rawRequest);
-                  if (!check.valid) {
-                    setValidationError(check.error);
-                    return;
-                  }
-                  setValidationError(null);
-                  onClearError();
-                  onPreviewDemo();
-                }}
-              >
-                Preview Phase 2 Demo
-              </Button>
-
+            <div className="flex flex-wrap items-center justify-end gap-3 border-t border-border pt-4">
               <Button type="submit" size="lg" disabled={isAnalyzing}>
                 {isAnalyzing ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    <span>Understanding project context…</span>
+                    <span>Starting analysis pipeline…</span>
                   </>
                 ) : (
-                  <span>Analyse Request</span>
+                  <span>Analyse Project</span>
                 )}
               </Button>
             </div>

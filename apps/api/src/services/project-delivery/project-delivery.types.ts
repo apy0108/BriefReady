@@ -1,0 +1,91 @@
+import type {
+  EvidenceVerificationStatus,
+  RequirementPriority,
+} from '@briefready/shared-types';
+
+export const DEFAULT_PROJECT_DELIVERY_ESSENTIAL_MAX_TOKENS = 12_288;
+export const DEFAULT_PROJECT_DELIVERY_DEEP_MAX_TOKENS = 16_384;
+
+export const PRIORITY_RANK: Record<RequirementPriority, number> = {
+  critical: 5,
+  high: 4,
+  medium: 3,
+  low: 2,
+  deferred: 1,
+};
+
+export const EVIDENCE_STATUS_RANK: Record<EvidenceVerificationStatus, number> = {
+  VERIFIED: 5,
+  PARTIALLY_VERIFIED: 4,
+  NEEDS_REVIEW: 3,
+  UNVERIFIED: 2,
+  INVALID: 1,
+};
+
+export const QUESTION_STOPWORDS = new Set([
+  'the',
+  'and',
+  'for',
+  'with',
+  'what',
+  'which',
+  'would',
+  'should',
+  'could',
+  'will',
+  'want',
+  'need',
+  'does',
+  'have',
+  'that',
+  'this',
+  'from',
+  'your',
+  'you',
+  'are',
+  'into',
+  'how',
+  'use',
+  'used',
+  'be',
+  'to',
+  'of',
+  'in',
+  'on',
+  'or',
+  'an',
+  'a',
+  'is',
+  'do',
+]);
+
+export const QUESTION_SYNONYMS: Record<string, string> = {
+  gateway: 'provider',
+  processor: 'provider',
+  vendor: 'provider',
+  payments: 'payment',
+  checkout: 'payment',
+  hosting: 'host',
+  hosted: 'host',
+  deploy: 'deployment',
+  deployed: 'deployment',
+  server: 'host',
+  database: 'storage',
+  databases: 'storage',
+  db: 'storage',
+  auth: 'authentication',
+  login: 'authentication',
+  signin: 'authentication',
+  users: 'user',
+  customers: 'user',
+  preferred: 'select',
+  choose: 'select',
+  integrated: 'integration',
+  integrate: 'integration',
+  online: '',
+  platform: '',
+  system: '',
+  website: '',
+  application: '',
+  app: '',
+};

@@ -1,15 +1,22 @@
 import type {
   ApprovalStatus,
+  DeliverableReviewState,
   DependencyApproval,
   DependencyApprovalStatus,
+  DoDReviewState,
   DuplicateReviewAction,
   MoSCoWCategory,
+  PipelineJob,
+  PipelinePhaseId,
   PriorityApproval,
   PriorityApprovalStatus,
+  ProjectDeliveryReport,
+  QuestionReviewState,
   RequirementDiscoveryData,
   RequirementPrioritisationReport,
   RequirementPriority,
   RequirementRefinementReport,
+  StructuredProjectBrief,
   TwoStageStatus,
   UserReviewDecision,
   VerificationAuditReport,
@@ -19,7 +26,9 @@ import { useMemo, useState } from 'react';
 import { EvidenceVerificationPanel } from '@/components/analysis/EvidenceVerificationPanel';
 import { KeyInsightsPanel } from '@/components/analysis/KeyInsightsPanel';
 import { OriginalRequestViewer } from '@/components/analysis/OriginalRequestViewer';
+import { PipelineProgressPanel } from '@/components/analysis/PipelineProgressPanel';
 import { ProjectContextPanel } from '@/components/analysis/ProjectContextPanel';
+import { ProjectDeliveryPanel } from '@/components/analysis/ProjectDeliveryPanel';
 import { ProjectOverviewCard } from '@/components/analysis/ProjectOverviewCard';
 import { RequirementDiscoveryPanel } from '@/components/analysis/RequirementDiscoveryPanel';
 import { RequirementPrioritisationPanel } from '@/components/analysis/RequirementPrioritisationPanel';
@@ -33,9 +42,8 @@ import { EmptyState } from '@/components/common/EmptyState';
 import { RequirementCard } from '@/components/requirements/RequirementCard';
 import { RequirementFilters } from '@/components/requirements/RequirementFilters';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Textarea } from '@/components/ui/textarea';
-import type { LiveContextState, UserEditEntry } from '@/hooks/useWorkspace';
+import { Card, CardContent } from '@/components/ui/card';
+import type { LiveContextState } from '@/hooks/useWorkspace';
 import { summarizeRequirements } from '@/lib/formatters';
 import { cn } from '@/lib/utils';
 import type { ProjectAnalysis, WorkspaceSection } from '@/types/domain';
@@ -48,10 +56,6 @@ export interface AnalysisPageProps {
   liveDiscovery: RequirementDiscoveryData | null;
   isDiscovering: boolean;
   discoveryError: string | null;
-  userEdits?: Record<string, UserEditEntry>;
-  deepEditNotices?: string[];
-  onUpdateUserEdit?: (key: string, value: string) => void;
-  onDismissDeepNotices?: () => void;
   onRunDiscovery: () => void;
   verificationReport?: VerificationAuditReport | null;
   isVerifying?: boolean;
@@ -91,6 +95,33 @@ export interface AnalysisPageProps {
     rationale?: string,
   ) => void;
   onSetSequenceAccepted?: (accepted: boolean) => void;
+  briefReport?: StructuredProjectBrief | null;
+  deliveryReport?: ProjectDeliveryReport | null;
+  deliveryOrigin?: 'pipeline' | 'manual' | null;
+  isGeneratingDelivery?: boolean;
+  deliveryError?: string | null;
+  deliverableReviews?: Record<string, DeliverableReviewState>;
+  questionReviews?: Record<string, QuestionReviewState>;
+  dodReviews?: Record<string, DoDReviewState>;
+  onRunDelivery?: () => void;
+  onUpdateDeliverableReview?: (
+    deliverableId: string,
+    patch: Partial<Omit<DeliverableReviewState, 'updatedAt'>>,
+  ) => void;
+  onUpdateQuestionReview?: (
+    questionId: string,
+    patch: Partial<Omit<QuestionReviewState, 'updatedAt'>>,
+  ) => void;
+  onUpdateDoDReview?: (
+    dodItemId: string,
+    patch: Partial<Omit<DoDReviewState, 'updatedAt'>>,
+  ) => void;
+  pipelineJob?: PipelineJob | null;
+  isRecoveredJob?: boolean;
+  isPipelinePolling?: boolean;
+  pipelineError?: string | null;
+  onResumePipeline?: (fromPhase?: PipelinePhaseId) => void;
+  onClearActiveAnalysis?: () => void;
   analysis: ProjectAnalysis | null;
   onNavigate: (section: WorkspaceSection) => void;
 }
@@ -101,10 +132,6 @@ export function AnalysisPage({
   liveDiscovery,
   isDiscovering,
   discoveryError,
-  userEdits = {},
-  deepEditNotices = [],
-  onUpdateUserEdit,
-  onDismissDeepNotices,
   onRunDiscovery,
   verificationReport = null,
   isVerifying = false,
@@ -132,6 +159,24 @@ export function AnalysisPage({
   onSetPriorityApproval,
   onSetDependencyApproval,
   onSetSequenceAccepted,
+  briefReport = null,
+  deliveryReport = null,
+  deliveryOrigin = null,
+  isGeneratingDelivery = false,
+  deliveryError = null,
+  deliverableReviews = {},
+  questionReviews = {},
+  dodReviews = {},
+  onRunDelivery,
+  onUpdateDeliverableReview,
+  onUpdateQuestionReview,
+  onUpdateDoDReview,
+  pipelineJob = null,
+  isRecoveredJob = false,
+  isPipelinePolling = false,
+  pipelineError = null,
+  onResumePipeline,
+  onClearActiveAnalysis,
   analysis,
   onNavigate,
 }: AnalysisPageProps) {
@@ -161,7 +206,6 @@ export function AnalysisPage({
 
   // Two-stage live analysis view (Preliminary Stage 1 + optional manual Deep Stage 2)
   if (liveContext) {
-    const noteValue = userEdits.preliminary_notes?.value ?? '';
     const statusBanner =
       stageStatus === 'stage2_running'
         ? {
@@ -241,56 +285,23 @@ export function AnalysisPage({
           </div>
         </div>
 
-        {deepEditNotices.length > 0 ? (
-          <div
-            role="status"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-confirmed-border bg-confirmed-bg px-3.5 py-2.5 text-xs text-foreground"
-          >
-            <div>
-              <p className="font-medium text-confirmed">Your edits were preserved</p>
-              <ul className="mt-0.5 list-disc pl-4 text-muted-foreground">
-                {deepEditNotices.map((notice) => (
-                  <li key={notice}>{notice}</li>
-                ))}
-              </ul>
-            </div>
-            {onDismissDeepNotices ? (
-              <Button type="button" variant="outline" size="sm" onClick={onDismissDeepNotices}>
-                Dismiss
-              </Button>
-            ) : null}
-          </div>
+        {pipelineJob && onResumePipeline ? (
+          <PipelineProgressPanel
+            job={pipelineJob}
+            isPolling={isPipelinePolling}
+            isRecovered={isRecoveredJob}
+            error={pipelineError}
+            onResume={onResumePipeline}
+            onStartNew={onClearActiveAnalysis}
+          />
         ) : null}
 
         {liveTab === 'combined' || liveTab === 'preliminary' ? (
-          <div className="space-y-6">
-            <ProjectContextPanel
-              originalRequest={liveContext.originalRequest}
-              projectContext={liveContext.data.projectContext}
-              meta={liveContext.data.meta}
-            />
-
-            {onUpdateUserEdit ? (
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-sm font-semibold">Working Notes (Editable)</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-1.5">
-                  <p className="text-xs text-muted-foreground">
-                    Capture clarifications or scope decisions while reviewing or running deep
-                    analysis. Stage 2 never overwrites your notes.
-                  </p>
-                  <Textarea
-                    aria-label="Working notes"
-                    value={noteValue}
-                    onChange={(event) => onUpdateUserEdit('preliminary_notes', event.target.value)}
-                    placeholder="Add notes, client constraints, or preliminary decisions..."
-                    rows={3}
-                  />
-                </CardContent>
-              </Card>
-            ) : null}
-          </div>
+          <ProjectContextPanel
+            originalRequest={liveContext.originalRequest}
+            projectContext={liveContext.data.projectContext}
+            meta={liveContext.data.meta}
+          />
         ) : null}
 
         {liveTab === 'combined' || liveTab === 'deep' ? (
@@ -348,6 +359,45 @@ export function AnalysisPage({
                 onSetSequenceAccepted={onSetSequenceAccepted}
               />
             ) : null}
+            {prioritisationReport && !briefReport ? (
+              <Card>
+                <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+                  <div className="space-y-0.5 text-sm">
+                    <p className="font-semibold text-foreground">
+                      Ready for Phase 8 — Structured Project Brief
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      Generate the project brief to consolidate Phases 3–7 and unlock Phase 9
+                      Deliverables, Client Questions, and Definition of Done.
+                    </p>
+                  </div>
+                  <Button type="button" onClick={() => onNavigate('brief')}>
+                    <span>Open Project Brief</span>
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  </Button>
+                </CardContent>
+              </Card>
+            ) : null}
+            {briefReport &&
+            onRunDelivery &&
+            onUpdateDeliverableReview &&
+            onUpdateQuestionReview &&
+            onUpdateDoDReview ? (
+              <ProjectDeliveryPanel
+                report={deliveryReport}
+                resultOrigin={deliveryOrigin}
+                hasActivePipelineJob={pipelineJob !== null}
+                isGenerating={isGeneratingDelivery}
+                error={deliveryError}
+                deliverableReviews={deliverableReviews}
+                questionReviews={questionReviews}
+                dodReviews={dodReviews}
+                onGenerate={onRunDelivery}
+                onUpdateDeliverableReview={onUpdateDeliverableReview}
+                onUpdateQuestionReview={onUpdateQuestionReview}
+                onUpdateDoDReview={onUpdateDoDReview}
+              />
+            ) : null}
           </>
         ) : null}
       </div>
@@ -355,6 +405,27 @@ export function AnalysisPage({
   }
 
   if (!analysis) {
+    if (pipelineJob && onResumePipeline) {
+      return (
+        <div className="space-y-6">
+          <PipelineProgressPanel
+            job={pipelineJob}
+            isPolling={isPipelinePolling}
+            isRecovered={isRecoveredJob}
+            error={pipelineError}
+            onResume={onResumePipeline}
+            onStartNew={onClearActiveAnalysis}
+          />
+          <EmptyState
+            icon={<FileSearch className="h-8 w-8" aria-hidden="true" />}
+            title="Waiting for Project Understanding"
+            description="Phase 3 output is not yet available for this pipeline job. Resume the failed phase or start a new analysis."
+            actionLabel="Go to Analyze Request"
+            onAction={() => onNavigate('analyze')}
+          />
+        </div>
+      );
+    }
     return (
       <EmptyState
         icon={<FileSearch className="h-8 w-8" aria-hidden="true" />}

@@ -31,6 +31,8 @@ export interface BriefPageProps {
   refinementReport?: RequirementRefinementReport | null;
   prioritisationReport?: RequirementPrioritisationReport | null;
   briefReport?: StructuredProjectBrief | null;
+  briefOrigin?: 'pipeline' | 'manual' | null;
+  hasActivePipelineJob?: boolean;
   isGeneratingBrief?: boolean;
   briefError?: string | null;
   briefEdits?: Record<string, BriefSectionEdit>;
@@ -58,6 +60,8 @@ export function BriefPage({
   refinementReport,
   prioritisationReport,
   briefReport,
+  briefOrigin = null,
+  hasActivePipelineJob = false,
   isGeneratingBrief = false,
   briefError = null,
   briefEdits = {},
@@ -90,6 +94,8 @@ export function BriefPage({
         canGenerate={missingPrerequisites.length === 0}
         missingPrerequisites={missingPrerequisites}
         briefReport={briefReport ?? null}
+        resultOrigin={briefOrigin}
+        hasActivePipelineJob={hasActivePipelineJob}
         isGenerating={isGeneratingBrief}
         briefError={briefError}
         briefEdits={briefEdits}

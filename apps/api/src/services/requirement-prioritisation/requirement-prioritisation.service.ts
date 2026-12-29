@@ -52,19 +52,53 @@ export class RequirementPrioritisationService {
   ): Promise<RequirementPrioritisationReport> {
     const requestId = options?.requestId ?? 'unknown';
     const prompt = buildRequirementPrioritisationPrompt(input);
+    const maxOutputTokens =
+      input.analysisMode === 'deep'
+        ? DEFAULT_PRIORITISATION_DEEP_MAX_TOKENS
+        : DEFAULT_PRIORITISATION_ESSENTIAL_MAX_TOKENS;
+    const requestStartedAt = new Date().toISOString();
     const startedAt = Date.now();
+    console.info(
+      JSON.stringify({
+        requestId,
+        phase: 'phase7_prioritisation',
+        stage: 'requirement_prioritisation_start',
+        provider: this.llmProvider.name,
+        model: this.llmProvider.model,
+        requestStartedAt,
+        analysisMode: input.analysisMode,
+        promptChars: prompt.systemInstruction.length + prompt.userContent.length,
+        maxOutputTokens,
+      }),
+    );
 
-    const llmResult = await this.llmProvider.generateStructuredJson({
-      requestId,
-      systemInstruction: prompt.systemInstruction,
-      userContent: prompt.userContent,
-      jsonSchema: REQUIREMENT_PRIORITISATION_JSON_SCHEMA,
-      temperature: 0.1,
-      maxOutputTokens:
-        input.analysisMode === 'deep'
-          ? DEFAULT_PRIORITISATION_DEEP_MAX_TOKENS
-          : DEFAULT_PRIORITISATION_ESSENTIAL_MAX_TOKENS,
-    });
+    let llmResult;
+    try {
+      llmResult = await this.llmProvider.generateStructuredJson({
+        requestId,
+        systemInstruction: prompt.systemInstruction,
+        userContent: prompt.userContent,
+        jsonSchema: REQUIREMENT_PRIORITISATION_JSON_SCHEMA,
+        temperature: 0.1,
+        maxOutputTokens,
+      });
+    } catch (err) {
+      console.warn(
+        JSON.stringify({
+          requestId,
+          phase: 'phase7_prioritisation',
+          stage: 'requirement_prioritisation_provider_error',
+          provider: this.llmProvider.name,
+          model: this.llmProvider.model,
+          requestStartedAt,
+          completedAt: new Date().toISOString(),
+          httpStatus: err instanceof LLMProviderError ? err.statusCode : null,
+          errorCategory: err instanceof LLMProviderError ? err.code : 'UNKNOWN_ERROR',
+          durationMs: Date.now() - startedAt,
+        }),
+      );
+      throw err;
+    }
 
     const parsedJson = parseJsonSafely(llmResult.rawText);
     const validated = rawPrioritisationOutputSchema.safeParse(parsedJson);

@@ -243,7 +243,7 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
     const user = userEvent.setup();
     render(<App understandingService={makeLiveService()} />);
 
-    await user.click(screen.getByRole('button', { name: /analyse request/i }));
+    await user.click(screen.getByRole('button', { name: /analyse project/i }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       /please paste a client project request/i,
@@ -263,9 +263,9 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
       screen.getByLabelText(/client project request/i),
       'Build a platform where farmers can upload crop images and identify plant diseases using AI.',
     );
-    await user.click(screen.getByRole('button', { name: /analyse request/i }));
+    await user.click(screen.getByRole('button', { name: /analyse project/i }));
 
-    expect(screen.getByRole('button', { name: /understanding project context/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /starting analysis pipeline/i })).toBeDisabled();
 
     resolvePromise(SAMPLE_LIVE_CONTEXT);
 
@@ -295,7 +295,7 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
       screen.getByLabelText(/client project request/i),
       'Build a platform where farmers can upload crop images and identify plant diseases using AI.',
     );
-    await user.click(screen.getByRole('button', { name: /analyse request/i }));
+    await user.click(screen.getByRole('button', { name: /analyse project/i }));
 
     await screen.findByRole('heading', {
       name: 'AI-Powered Agricultural Disease Detection Platform',
@@ -375,7 +375,7 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
       screen.getByLabelText(/client project request/i),
       'Build a platform where farmers can upload crop images and identify plant diseases using AI.',
     );
-    await user.click(screen.getByRole('button', { name: /analyse request/i }));
+    await user.click(screen.getByRole('button', { name: /analyse project/i }));
     await screen.findByRole('heading', {
       name: 'AI-Powered Agricultural Disease Detection Platform',
     });
@@ -400,7 +400,7 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
     expect(discoverSpy).toHaveBeenCalledTimes(2);
   });
 
-  it('preserves user edits made while Stage 2 is running and prevents duplicate submissions', async () => {
+  it('prevents duplicate Stage 2 submissions while deep analysis is running', async () => {
     const user = userEvent.setup();
     let resolveStage2!: (value: RequirementDiscoveryData) => void;
     const discoverSpy = vi.fn().mockImplementation(
@@ -421,7 +421,7 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
       screen.getByLabelText(/client project request/i),
       'Build a platform where farmers can upload crop images and identify plant diseases using AI.',
     );
-    await user.click(screen.getByRole('button', { name: /analyse request/i }));
+    await user.click(screen.getByRole('button', { name: /analyse project/i }));
     await screen.findByRole('heading', {
       name: 'AI-Powered Agricultural Disease Detection Platform',
     });
@@ -434,17 +434,10 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
     expect(runningButton).toBeDisabled();
     expect(discoverSpy).toHaveBeenCalledTimes(1);
 
-    // Edit working notes while Stage 2 is still in flight.
-    const notes = screen.getByLabelText(/working notes/i);
-    await user.type(notes, 'Client confirmed pilot runs in Nashik.');
-
     resolveStage2(SAMPLE_DISCOVERY_DATA);
 
     expect(await screen.findByRole('heading', { name: 'Leaf image upload' })).toBeVisible();
-    expect(screen.getByLabelText(/working notes/i)).toHaveValue(
-      'Client confirmed pilot runs in Nashik.',
-    );
-    expect(screen.getByText(/your edits were preserved/i)).toBeVisible();
+    expect(screen.queryByText(/project review notes/i)).not.toBeInTheDocument();
   });
 
   it('runs Phase 5 Evidence Verification, highlights exact quotes, and keeps user review separate', async () => {
@@ -552,7 +545,7 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
     );
 
     await user.type(screen.getByLabelText(/client project request/i), requestText);
-    await user.click(screen.getByRole('button', { name: /analyse request/i }));
+    await user.click(screen.getByRole('button', { name: /analyse project/i }));
     await screen.findByRole('heading', {
       name: 'AI-Powered Agricultural Disease Detection Platform',
     });
@@ -635,7 +628,7 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
     );
 
     await user.type(screen.getByLabelText(/client project request/i), requestText);
-    await user.click(screen.getByRole('button', { name: /analyse request/i }));
+    await user.click(screen.getByRole('button', { name: /analyse project/i }));
     await screen.findByRole('heading', {
       name: 'AI-Powered Agricultural Disease Detection Platform',
     });
@@ -1097,7 +1090,7 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
     );
 
     await user.type(screen.getByLabelText(/client project request/i), requestText);
-    await user.click(screen.getByRole('button', { name: /analyse request/i }));
+    await user.click(screen.getByRole('button', { name: /analyse project/i }));
     await screen.findByRole('heading', {
       name: 'AI-Powered Agricultural Disease Detection Platform',
     });
@@ -1225,6 +1218,20 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
     expect(
       screen.getByText('Executive summary grounded in verified Phases 3–7 findings.'),
     ).toBeVisible();
+
+    // Verify top-nav Deliverables, Client Questions, and Definition of Done tabs connect to live Phase 9
+    await user.click(within(nav).getByRole('button', { name: 'Deliverables' }));
+    expect(
+      await screen.findByText(/Phase 9 — Deliverables, Client Questions & Definition of Done/i),
+    ).toBeVisible();
+    await user.click(within(nav).getByRole('button', { name: 'Client Questions' }));
+    expect(
+      await screen.findByRole('button', { name: /^generate delivery plan$/i }),
+    ).toBeVisible();
+    await user.click(within(nav).getByRole('button', { name: 'Definition of Done' }));
+    expect(
+      await screen.findByRole('button', { name: /^generate delivery plan$/i }),
+    ).toBeVisible();
   }, 15_000);
 
   it('shows Phase 8 prerequisite prompt before Phases 4–7 are completed', async () => {
@@ -1235,7 +1242,7 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
       screen.getByLabelText(/client project request/i),
       'Build a platform where farmers can upload crop images and identify plant diseases using AI.',
     );
-    await user.click(screen.getByRole('button', { name: /analyse request/i }));
+    await user.click(screen.getByRole('button', { name: /analyse project/i }));
     await screen.findByRole('heading', {
       name: 'AI-Powered Agricultural Disease Detection Platform',
     });
@@ -1259,7 +1266,7 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
       screen.getByLabelText(/client project request/i),
       'Build a platform where farmers can upload crop images and identify plant diseases using AI.',
     );
-    await user.click(screen.getByRole('button', { name: /analyse request/i }));
+    await user.click(screen.getByRole('button', { name: /analyse project/i }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'AI analysis service is not configured.',
@@ -1267,9 +1274,7 @@ describe('BriefReady Phase 3 live project understanding workflow', () => {
   });
 });
 
-describe('BriefReady Phase 2 demo preview & corrected acceptance criteria', () => {
-  const writeTextMock = vi.fn().mockResolvedValue(undefined);
-
+describe('BriefReady live-product branding & demo UI removal', () => {
   beforeEach(() => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(
@@ -1281,7 +1286,6 @@ describe('BriefReady Phase 2 demo preview & corrected acceptance criteria', () =
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       ),
     );
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
 
   afterEach(() => {
@@ -1289,64 +1293,47 @@ describe('BriefReady Phase 2 demo preview & corrected acceptance criteria', () =
     vi.restoreAllMocks();
   });
 
-  it('keeps demo preview workflow intact with corrected Portfolio DoD labels', async () => {
+  it('removes Preview Phase 2 Demo button and outdated phase footer labels while keeping sample shortcuts editable', async () => {
     const user = userEvent.setup();
-    vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(writeTextMock);
     render(
       <App
         understandingService={makeLiveService()}
         analysisService={createMockAnalysisService({ delayMs: 0 })}
       />,
     );
-
-    await user.click(screen.getByRole('button', { name: /portfolio website/i }));
-    await user.click(screen.getByRole('button', { name: /preview phase 2 demo/i }));
 
     expect(
-      await screen.findByRole('heading', { name: 'Independent Architect Portfolio' }),
+      screen.queryByRole('button', { name: /preview phase 2 demo/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText('BriefReady — AI-powered project scoping and requirements intelligence'),
     ).toBeVisible();
+    expect(screen.queryByText(/phase 3 — live gemini project context engine/i)).not.toBeInTheDocument();
 
-    const nav = screen.getByRole('navigation', { name: /workspace sections/i });
-    await user.click(within(nav).getByRole('button', { name: 'Definition of Done' }));
-
-    // Verify misleading Phase 2 "Confirmed by request" badge labels were corrected
-    // (the string only remains inside the manual criterion <select> dropdown option)
-    const confirmedBadges = screen
-      .queryAllByText('Confirmed by request')
-      .filter((el) => el.tagName !== 'OPTION');
-    expect(confirmedBadges).toHaveLength(0);
-    expect(screen.getAllByText('To be confirmed').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText('Suggested criterion').length).toBeGreaterThanOrEqual(1);
+    // Sample shortcuts populate editable input for genuine Gemini analysis
+    await user.click(screen.getByRole('button', { name: /e-commerce platform/i }));
+    expect(screen.getByLabelText(/client project request/i)).not.toHaveValue('');
   });
 
-  it('supports demo brief editing, deliverables, questions, and copy actions', async () => {
+  it('shows clear Phase 8 & 9 prerequisite messages when navigating tabs before generation', async () => {
     const user = userEvent.setup();
-    vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(writeTextMock);
-    render(
-      <App
-        understandingService={makeLiveService()}
-        analysisService={createMockAnalysisService({ delayMs: 0 })}
-      />,
-    );
+    render(<App understandingService={makeLiveService()} />);
 
-    await user.click(screen.getByRole('button', { name: /e-commerce platform/i }));
-    await user.click(screen.getByRole('button', { name: /preview phase 2 demo/i }));
-    await screen.findByRole('heading', { name: 'E-Commerce Storefront' });
+    await user.type(
+      screen.getByLabelText(/client project request/i),
+      'Build a platform where farmers can upload crop images and identify plant diseases using AI.',
+    );
+    await user.click(screen.getByRole('button', { name: /analyse project/i }));
+    await screen.findByRole('heading', {
+      name: 'AI-Powered Agricultural Disease Detection Platform',
+    });
 
     const nav = screen.getByRole('navigation', { name: /workspace sections/i });
-
-    await user.click(within(nav).getByRole('button', { name: 'Project Brief' }));
-    await user.click(screen.getByRole('button', { name: 'Edit Budget' }));
-    const budgetBox = screen.getByLabelText('Budget content');
-    await user.clear(budgetBox);
-    await user.type(budgetBox, 'Target budget: $2,500 fixed.');
-    await user.click(screen.getByRole('button', { name: /save locally/i }));
-    await user.click(screen.getByRole('button', { name: /copy entire brief/i }));
-    await waitFor(() => expect(writeTextMock).toHaveBeenCalled());
-    expect(writeTextMock.mock.calls.at(-1)?.[0]).toContain('Target budget: $2,500 fixed.');
-
     await user.click(within(nav).getByRole('button', { name: 'Deliverables' }));
-    await user.click(screen.getByRole('checkbox', { name: /product listings interface/i }));
-    expect(screen.getByText(/1 of 4 complete/i)).toBeInTheDocument();
+    expect(screen.getByText(/generate project brief first/i)).toBeVisible();
+    await user.click(within(nav).getByRole('button', { name: 'Client Questions' }));
+    expect(screen.getByText(/generate project brief first/i)).toBeVisible();
+    await user.click(within(nav).getByRole('button', { name: 'Definition of Done' }));
+    expect(screen.getByText(/generate project brief first/i)).toBeVisible();
   });
 });

@@ -236,13 +236,13 @@ export function buildRequirementDiscoveryPrompt(
           'DEEP ANALYSIS MODE:',
           '- Perform thorough Stage A–F analysis: scope boundaries, dynamic categories, requirement decomposition, missing information, ambiguities, contradictions, typed relationships, and risks/constraints.',
           '- Investigate context-relevant technical, data, integration, operational, security/privacy, and performance/scalability considerations ONLY when genuinely warranted by this project.',
-          '- Target roughly 12–22 prioritized, non-duplicate requirements.',
+          '- Target roughly 10–16 prioritized, non-duplicate requirements. Keep descriptions, reasoning, and impact notes concise (1 short sentence each) without repeating wording across fields.',
         ].join('\n')
       : [
           'ESSENTIAL ANALYSIS MODE:',
           '- Focus Stage A–F analysis on core project scope, major capabilities, decomposed actions, critical missing decisions, key ambiguities, contradictions, constraints, and main responsibilities.',
           '- Prioritize decisions that materially affect scope, timeline, or cost without forcing boilerplate technical items.',
-          '- Target roughly 7–15 prioritized, non-duplicate requirements.',
+          '- Target roughly 7–12 prioritized, non-duplicate requirements. Keep descriptions, reasoning, and impact notes concise (1 short sentence each) without repeating wording across fields.',
         ].join('\n');
 
   const systemInstruction = [

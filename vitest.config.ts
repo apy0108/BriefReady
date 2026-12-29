@@ -5,6 +5,10 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve(import.meta.dirname, './apps/web/src'),
+      'cloudflare:workers': path.resolve(
+        import.meta.dirname,
+        './apps/api/test/mocks/cloudflare-workers.ts',
+      ),
     },
   },
   test: {

@@ -2,13 +2,19 @@ import type {
   ApprovalStatus,
   BriefApprovalStatus,
   BriefSectionEdit,
+  DeliverableReviewState,
   DependencyApproval,
   DependencyApprovalStatus,
+  DoDReviewState,
   DuplicateReviewAction,
   MoSCoWCategory,
+  PipelineJob,
+  PipelinePhaseId,
   PriorityApproval,
   PriorityApprovalStatus,
+  ProjectDeliveryReport,
   ProjectUnderstandingData,
+  QuestionReviewState,
   RequirementDiscoveryData,
   RequirementPrioritisationReport,
   RequirementPriority,
@@ -19,7 +25,7 @@ import type {
   VerificationAuditReport,
 } from '@briefready/shared-types';
 import { computeSourceFingerprint } from '@briefready/shared-utils';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AnalysisService } from '@/services/analysis-service';
 import {
   type EvidenceVerificationClientService,
@@ -35,9 +41,17 @@ import {
 } from '@/services/requirement-refinement-service';
 import { mockAnalysisService } from '@/services/mock-analysis-service';
 import {
+  livePipelineService,
+  type PipelineClientService,
+} from '@/services/pipeline-service';
+import {
   liveProjectBriefService,
   type ProjectBriefClientService,
 } from '@/services/project-brief-service';
+import {
+  liveProjectDeliveryService,
+  type ProjectDeliveryClientService,
+} from '@/services/project-delivery-service';
 import {
   liveProjectUnderstandingService,
   type ProjectUnderstandingService,
@@ -62,11 +76,6 @@ export interface LiveContextState {
   data: ProjectUnderstandingData;
 }
 
-export interface UserEditEntry {
-  value: string;
-  updatedAt: string;
-}
-
 export interface UseWorkspaceOptions {
   understandingService?: ProjectUnderstandingService;
   discoveryService?: RequirementDiscoveryService;
@@ -74,6 +83,9 @@ export interface UseWorkspaceOptions {
   refinementService?: RequirementRefinementClientService;
   prioritisationService?: RequirementPrioritisationClientService;
   briefService?: ProjectBriefClientService;
+  deliveryService?: ProjectDeliveryClientService;
+  pipelineService?: PipelineClientService;
+  pipelinePollIntervalMs?: number;
   mockService?: AnalysisService;
 }
 
@@ -89,6 +101,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   const prioritisationService =
     options.prioritisationService ?? liveRequirementPrioritisationService;
   const briefService = options.briefService ?? liveProjectBriefService;
+  const deliveryService = options.deliveryService ?? liveProjectDeliveryService;
+  const pipelineService = options.pipelineService ?? livePipelineService;
+  const pipelinePollIntervalMs = options.pipelinePollIntervalMs ?? 1_500;
   const mockService = options.mockService ?? mockAnalysisService;
 
   const [activeSection, setActiveSection] = useState<WorkspaceSection>('analyze');
@@ -105,8 +120,6 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   const [liveDiscovery, setLiveDiscovery] = useState<RequirementDiscoveryData | null>(null);
   const [isDiscovering, setIsDiscovering] = useState(false);
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
-  const [userEdits, setUserEdits] = useState<Record<string, UserEditEntry>>({});
-  const [deepEditNotices, setDeepEditNotices] = useState<string[]>([]);
 
   // Phase 5 deterministic evidence verification state + separate user review decisions
   const [verificationReport, setVerificationReport] = useState<VerificationAuditReport | null>(
@@ -153,10 +166,31 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   const [briefApprovalStatus, setBriefApprovalStatus] = useState<BriefApprovalStatus>('draft');
   const briefInFlightRef = useRef(false);
 
+  // Phase 9 deliverables, client questions & Definition of Done state + review overlays
+  const [deliveryReport, setDeliveryReport] = useState<ProjectDeliveryReport | null>(null);
+  const [isGeneratingDelivery, setIsGeneratingDelivery] = useState(false);
+  const [deliveryError, setDeliveryError] = useState<string | null>(null);
+  const [deliverableReviews, setDeliverableReviews] = useState<
+    Record<string, DeliverableReviewState>
+  >({});
+  const [questionReviews, setQuestionReviews] = useState<Record<string, QuestionReviewState>>({});
+  const [dodReviews, setDodReviews] = useState<Record<string, DoDReviewState>>({});
+  const deliveryInFlightRef = useRef(false);
+
+  // Asynchronous single-click pipeline job state (progressive polling + resume)
+  const [pipelineJob, setPipelineJob] = useState<PipelineJob | null>(null);
+  const [isPipelinePolling, setIsPipelinePolling] = useState(false);
+  const [pipelineError, setPipelineError] = useState<string | null>(null);
+  const [isRecoveredJob, setIsRecoveredJob] = useState(false);
+  // Tracks whether Phase 8 / Phase 9 results currently shown came from D1 pipeline persistence
+  // or a standalone session-only manual generation call.
+  const [briefOrigin, setBriefOrigin] = useState<'pipeline' | 'manual' | null>(null);
+  const [deliveryOrigin, setDeliveryOrigin] = useState<'pipeline' | 'manual' | null>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const discoveryInFlightRef = useRef(false);
   const activeRunIdRef = useRef<string | null>(null);
   const stage2AbortRef = useRef<AbortController | null>(null);
-  const userEditsRef = useRef<Record<string, UserEditEntry>>({});
 
   // Phase 2 optional mock preview state
   const [sourceAnalysis, setSourceAnalysis] = useState<ProjectAnalysis | null>(null);
@@ -174,30 +208,310 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     setIsDiscovering(false);
   }, []);
 
-  const updateUserEdit = useCallback((key: string, value: string) => {
-    const entry: UserEditEntry = {
-      value,
-      updatedAt: new Date().toISOString(),
-    };
-    setUserEdits((current) => {
-      const next = { ...current, [key]: entry };
-      userEditsRef.current = next;
-      return next;
-    });
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current !== null) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    setIsPipelinePolling(false);
   }, []);
 
-  const clearUserEdit = useCallback((key: string) => {
-    setUserEdits((current) => {
-      const next = { ...current };
-      delete next[key];
-      userEditsRef.current = next;
-      return next;
-    });
+  useEffect(() => () => stopPolling(), [stopPolling]);
+
+  const hydrateFromPipelineJob = useCallback((job: PipelineJob) => {
+    setPipelineJob(job);
+    if (job.results.understanding) {
+      setLiveContext({
+        originalRequest: job.originalRequest,
+        data: job.results.understanding,
+      });
+    }
+    if (job.results.discovery) {
+      setLiveDiscovery(job.results.discovery);
+      setStageStatus('stage2_complete');
+    } else if (job.results.understanding) {
+      setStageStatus(job.status === 'partial' ? 'stage2_failed' : 'stage1_complete');
+    }
+    if (job.results.verification) setVerificationReport(job.results.verification);
+    if (job.results.refinement) setRefinementReport(job.results.refinement);
+    if (job.results.prioritisation) setPrioritisationReport(job.results.prioritisation);
+    if (job.results.brief) {
+      setBriefReport(job.results.brief);
+      setBriefOrigin('pipeline');
+    }
+    if (job.results.delivery) {
+      setDeliveryReport(job.results.delivery);
+      setDeliveryOrigin('pipeline');
+    }
   }, []);
 
-  const dismissDeepEditNotices = useCallback(() => {
-    setDeepEditNotices([]);
+  const isJobStaleForPolling = useCallback((job: PipelineJob): boolean => {
+    if (job.status !== 'pending' && job.status !== 'running') return false;
+    const updatedMs = Date.parse(job.updatedAt);
+    if (!Number.isFinite(updatedMs)) return true;
+    // Defensive client-side safeguard slightly past backend's 15-minute reconciliation window.
+    return Date.now() - updatedMs >= 16 * 60 * 1000;
   }, []);
+
+  const pollPipelineJobRef = useRef<((jobId: string) => Promise<void>) | null>(null);
+
+  const pollPipelineJob = useCallback(
+    async (jobId: string) => {
+      try {
+        const latest = await pipelineService.get(jobId);
+        hydrateFromPipelineJob(latest);
+
+        if (latest.status === 'pending' || latest.status === 'running') {
+          if (isJobStaleForPolling(latest)) {
+            stopPolling();
+            setPipelineError(
+              'Stopped polling because this pipeline job has stopped reporting progress for over 15 minutes. Earlier completed phases remain available — click Resume or Clear / Start New Analysis.',
+            );
+            return;
+          }
+          setIsPipelinePolling(true);
+          pollTimerRef.current = setTimeout(() => {
+            void pollPipelineJobRef.current?.(jobId);
+          }, pipelinePollIntervalMs);
+        } else {
+          stopPolling();
+        }
+      } catch (err) {
+        stopPolling();
+        setPipelineError(
+          err instanceof Error ? err.message : 'Unable to retrieve pipeline job status.',
+        );
+      }
+    },
+    [
+      hydrateFromPipelineJob,
+      isJobStaleForPolling,
+      pipelinePollIntervalMs,
+      pipelineService,
+      stopPolling,
+    ],
+  );
+
+  useEffect(() => {
+    pollPipelineJobRef.current = pollPipelineJob;
+  }, [pollPipelineJob]);
+
+  // Recover active/last durable pipeline job across browser refreshes.
+  const recoveredJobRef = useRef(false);
+  useEffect(() => {
+    if (recoveredJobRef.current || (options.understandingService && !options.pipelineService)) {
+      return;
+    }
+    recoveredJobRef.current = true;
+    let savedJobId: string | null;
+    try {
+      savedJobId = globalThis.localStorage?.getItem('briefready.activePipelineJobId') ?? null;
+    } catch {
+      savedJobId = null;
+    }
+    if (!savedJobId) return;
+
+    void pipelineService
+      .get(savedJobId)
+      .then((job) => {
+        activeRunIdRef.current = job.jobId;
+        setRawRequest(job.originalRequest);
+        setAnalysisMode(job.analysisMode);
+        setIsRecoveredJob(true);
+        hydrateFromPipelineJob(job);
+        setActiveSection('analysis');
+        if (job.status === 'pending' || job.status === 'running') {
+          if (isJobStaleForPolling(job)) {
+            stopPolling();
+            setPipelineError(
+              'This recovered pipeline job has stopped reporting progress for over 15 minutes. Earlier completed phases remain available — click Resume or Clear / Start New Analysis.',
+            );
+            return;
+          }
+          setIsPipelinePolling(true);
+          pollTimerRef.current = setTimeout(() => {
+            void pollPipelineJobRef.current?.(job.jobId);
+          }, pipelinePollIntervalMs);
+        } else {
+          stopPolling();
+        }
+      })
+      .catch(() => {
+        try {
+          globalThis.localStorage?.removeItem('briefready.activePipelineJobId');
+        } catch {
+          // Ignore storage errors.
+        }
+      });
+  }, [
+    hydrateFromPipelineJob,
+    isJobStaleForPolling,
+    options.pipelineService,
+    options.understandingService,
+    pipelinePollIntervalMs,
+    pipelineService,
+    stopPolling,
+  ]);
+
+  const clearActiveAnalysis = useCallback(() => {
+    stopPolling();
+    abortStage2();
+    try {
+      globalThis.localStorage?.removeItem('briefready.activePipelineJobId');
+    } catch {
+      // Ignore storage errors.
+    }
+    activeRunIdRef.current = null;
+    setPipelineJob(null);
+    setPipelineError(null);
+    setIsRecoveredJob(false);
+    setRawRequest('');
+    setAnalysisError(null);
+    setStageStatus('idle');
+    setLiveContext(null);
+    setLiveDiscovery(null);
+    setDiscoveryError(null);
+    setVerificationReport(null);
+    setVerificationError(null);
+    setReviewDecisions({});
+    setRefinementReport(null);
+    setRefinementError(null);
+    setRefinementApprovals({});
+    setRefinementEdits({});
+    setDuplicateDecisions({});
+    setPrioritisationReport(null);
+    setPrioritisationError(null);
+    setPriorityApprovals({});
+    setDependencyApprovals({});
+    setSequenceAccepted(false);
+    setBriefReport(null);
+    setBriefOrigin(null);
+    setBriefError(null);
+    setBriefEdits({});
+    setRemovedBriefSections({});
+    setBriefApprovalStatus('draft');
+    setDeliveryReport(null);
+    setDeliveryOrigin(null);
+    setDeliveryError(null);
+    setDeliverableReviews({});
+    setQuestionReviews({});
+    setDodReviews({});
+    setSourceAnalysis(null);
+    setBrief(null);
+    setDeliverables([]);
+    setQuestions([]);
+    setDefinitionOfDone([]);
+    setActiveSection('analyze');
+  }, [abortStage2, stopPolling]);
+
+  const runFullPipeline = useCallback(
+    async (requestOverride?: string, modeOverride?: AnalysisMode) => {
+      if (inFlightRef.current) return;
+      stopPolling();
+      abortStage2();
+
+      const textToAnalyze = (requestOverride ?? rawRequest).trim();
+      const modeToRun = modeOverride ?? analysisMode;
+
+      inFlightRef.current = true;
+      setIsAnalyzing(true);
+      setAnalysisError(null);
+      setPipelineError(null);
+
+      try {
+        const job = await pipelineService.start({
+          originalRequest: textToAnalyze,
+          analysisMode: modeToRun,
+        });
+        activeRunIdRef.current = job.jobId;
+        setIsRecoveredJob(false);
+        setLiveContext(null);
+        setLiveDiscovery(null);
+        setVerificationReport(null);
+        setRefinementReport(null);
+        setPrioritisationReport(null);
+        setBriefReport(null);
+        setBriefOrigin(null);
+        setDeliveryReport(null);
+        setDeliveryOrigin(null);
+        setReviewDecisions({});
+        setRefinementApprovals({});
+        setRefinementEdits({});
+        setDuplicateDecisions({});
+        setPriorityApprovals({});
+        setDependencyApprovals({});
+        setSequenceAccepted(false);
+        setBriefEdits({});
+        setRemovedBriefSections({});
+        setBriefApprovalStatus('draft');
+        setDeliverableReviews({});
+        setQuestionReviews({});
+        setDodReviews({});
+        hydrateFromPipelineJob(job);
+        setActiveSection('analysis');
+
+        if (job.status === 'pending' || job.status === 'running') {
+          setIsPipelinePolling(true);
+          pollTimerRef.current = setTimeout(() => {
+            void pollPipelineJobRef.current?.(job.jobId);
+          }, pipelinePollIntervalMs);
+        }
+        try {
+          globalThis.localStorage?.setItem('briefready.activePipelineJobId', job.jobId);
+        } catch {
+          // Ignore storage errors (private browsing / restricted environments).
+        }
+      } catch (err) {
+        setAnalysisError(
+          err instanceof Error ? err.message : 'Unable to start analysis pipeline.',
+        );
+      } finally {
+        inFlightRef.current = false;
+        setIsAnalyzing(false);
+      }
+    },
+    [
+      abortStage2,
+      analysisMode,
+      hydrateFromPipelineJob,
+      pipelinePollIntervalMs,
+      pipelineService,
+      rawRequest,
+      stopPolling,
+    ],
+  );
+
+  const resumePipeline = useCallback(
+    async (fromPhase?: PipelinePhaseId) => {
+      if (!pipelineJob || isPipelinePolling) return;
+      setPipelineError(null);
+      try {
+        const resumed = await pipelineService.resume(pipelineJob.jobId, {
+          expectedSourceFingerprint: pipelineJob.sourceFingerprint,
+          fromPhase,
+        });
+        hydrateFromPipelineJob(resumed);
+        if (resumed.status === 'pending' || resumed.status === 'running') {
+          setIsPipelinePolling(true);
+          pollTimerRef.current = setTimeout(() => {
+            void pollPipelineJob(resumed.jobId);
+          }, pipelinePollIntervalMs);
+        }
+      } catch (err) {
+        setPipelineError(
+          err instanceof Error ? err.message : 'Unable to resume analysis pipeline.',
+        );
+      }
+    },
+    [
+      hydrateFromPipelineJob,
+      isPipelinePolling,
+      pipelineJob,
+      pipelinePollIntervalMs,
+      pipelineService,
+      pollPipelineJob,
+    ],
+  );
 
   const setIssueReviewDecision = useCallback((issueId: string, decision: UserReviewDecision) => {
     // Kept strictly separate from deterministic verificationReport results.
@@ -217,7 +531,6 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         projectContext: liveContext.data.projectContext,
         discoveryData: liveDiscovery,
         runId: activeRunIdRef.current ?? undefined,
-        userNotes: userEditsRef.current.preliminary_notes?.value,
       });
       setVerificationReport(report);
     } catch (err) {
@@ -464,6 +777,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         runId: activeRunIdRef.current ?? undefined,
       });
       setBriefReport(report);
+      setBriefOrigin('manual');
       // Preserve briefEdits across regenerations; never silently auto-approve.
       setBriefApprovalStatus((current) => (current === 'approved' ? 'needs_review' : current));
     } catch (err) {
@@ -543,6 +857,186 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     liveDiscovery,
   ]);
 
+  const updateDeliverableReview = useCallback(
+    (deliverableId: string, patch: Partial<Omit<DeliverableReviewState, 'updatedAt'>>) => {
+      setDeliverableReviews((current) => ({
+        ...current,
+        [deliverableId]: {
+          ...current[deliverableId],
+          ...patch,
+          updatedAt: new Date().toISOString(),
+        },
+      }));
+    },
+    [],
+  );
+
+  const updateQuestionReview = useCallback(
+    (questionId: string, patch: Partial<Omit<QuestionReviewState, 'updatedAt'>>) => {
+      setQuestionReviews((current) => ({
+        ...current,
+        [questionId]: {
+          ...current[questionId],
+          ...patch,
+          updatedAt: new Date().toISOString(),
+        },
+      }));
+    },
+    [],
+  );
+
+  const updateDoDReview = useCallback(
+    (dodItemId: string, patch: Partial<Omit<DoDReviewState, 'updatedAt'>>) => {
+      setDodReviews((current) => ({
+        ...current,
+        [dodItemId]: {
+          ...current[dodItemId],
+          ...patch,
+          updatedAt: new Date().toISOString(),
+        },
+      }));
+    },
+    [],
+  );
+
+  const runGenerateProjectDelivery = useCallback(async () => {
+    if (
+      !liveContext ||
+      !liveDiscovery ||
+      !effectiveVerificationReport ||
+      !effectiveRefinementReport ||
+      !effectivePrioritisationReport ||
+      !effectiveBriefReport ||
+      deliveryInFlightRef.current
+    ) {
+      return;
+    }
+
+    deliveryInFlightRef.current = true;
+    setIsGeneratingDelivery(true);
+    setDeliveryError(null);
+
+    try {
+      const report = await deliveryService.generate({
+        originalRequest: liveContext.originalRequest,
+        projectContext: liveContext.data.projectContext,
+        discoveryData: liveDiscovery,
+        verificationReport: effectiveVerificationReport,
+        refinementReport: effectiveRefinementReport,
+        prioritisationReport: effectivePrioritisationReport,
+        projectBrief: effectiveBriefReport,
+        analysisMode: liveContext.data.meta.analysisMode,
+        runId: activeRunIdRef.current ?? undefined,
+      });
+      setDeliveryReport(report);
+      setDeliveryOrigin('manual');
+      // Preserve deliverableReviews, questionReviews, and dodReviews across regenerations.
+    } catch (err) {
+      setDeliveryError(
+        err instanceof Error ? err.message : 'Unable to generate project delivery plan.',
+      );
+    } finally {
+      deliveryInFlightRef.current = false;
+      setIsGeneratingDelivery(false);
+    }
+  }, [
+    deliveryService,
+    effectiveBriefReport,
+    effectivePrioritisationReport,
+    effectiveRefinementReport,
+    effectiveVerificationReport,
+    liveContext,
+    liveDiscovery,
+  ]);
+
+  const effectiveDeliveryReport = useMemo<ProjectDeliveryReport | null>(() => {
+    if (!deliveryReport || !liveContext) return deliveryReport;
+
+    const staleReasons: string[] = [];
+    const affected = new Set<'deliverables' | 'questions' | 'dod'>();
+
+    if (deliveryReport.sourceFingerprint !== computeSourceFingerprint(liveContext.originalRequest)) {
+      staleReasons.push('Original client request changed.');
+      affected.add('deliverables');
+      affected.add('questions');
+      affected.add('dod');
+    }
+    if (
+      deliveryReport.contextFingerprint !==
+      computeSourceFingerprint(JSON.stringify(liveContext.data.projectContext))
+    ) {
+      staleReasons.push('Phase 3 project context changed.');
+      affected.add('questions');
+    }
+    if (
+      liveDiscovery &&
+      deliveryReport.discoveryFingerprint !== computeSourceFingerprint(JSON.stringify(liveDiscovery))
+    ) {
+      staleReasons.push('Phase 4 requirement discovery changed.');
+      affected.add('deliverables');
+      affected.add('questions');
+      affected.add('dod');
+    }
+    if (
+      effectiveVerificationReport &&
+      deliveryReport.verificationFingerprint !==
+        computeSourceFingerprint(JSON.stringify(effectiveVerificationReport))
+    ) {
+      staleReasons.push('Phase 5 evidence verification changed.');
+      affected.add('deliverables');
+      affected.add('questions');
+    }
+    if (
+      effectiveRefinementReport &&
+      deliveryReport.refinementFingerprint !==
+        computeSourceFingerprint(JSON.stringify(effectiveRefinementReport))
+    ) {
+      staleReasons.push('Phase 6 requirement refinement changed.');
+      affected.add('deliverables');
+      affected.add('questions');
+      affected.add('dod');
+    }
+    if (
+      effectivePrioritisationReport &&
+      deliveryReport.prioritisationFingerprint !==
+        computeSourceFingerprint(JSON.stringify(effectivePrioritisationReport))
+    ) {
+      staleReasons.push('Phase 7 prioritisation & dependency analysis changed.');
+      affected.add('deliverables');
+      affected.add('questions');
+      affected.add('dod');
+    }
+    if (
+      effectiveBriefReport &&
+      deliveryReport.briefFingerprint !==
+        computeSourceFingerprint(JSON.stringify(effectiveBriefReport))
+    ) {
+      staleReasons.push('Phase 8 project brief changed.');
+      affected.add('deliverables');
+      affected.add('questions');
+      affected.add('dod');
+    }
+
+    if (staleReasons.length > 0) {
+      return {
+        ...deliveryReport,
+        isStale: true,
+        staleReasons,
+        affectedGroups: Array.from(affected),
+      };
+    }
+
+    return deliveryReport;
+  }, [
+    deliveryReport,
+    effectiveBriefReport,
+    effectivePrioritisationReport,
+    effectiveRefinementReport,
+    effectiveVerificationReport,
+    liveContext,
+    liveDiscovery,
+  ]);
+
   const runAnalysis = useCallback(
     async (requestOverride?: string, modeOverride?: AnalysisMode) => {
       if (inFlightRef.current) return;
@@ -575,9 +1069,6 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         });
         setLiveDiscovery(null);
         setDiscoveryError(null);
-        setUserEdits({});
-        userEditsRef.current = {};
-        setDeepEditNotices([]);
         setVerificationReport(null);
         setVerificationError(null);
         setReviewDecisions({});
@@ -596,6 +1087,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         setBriefEdits({});
         setRemovedBriefSections({});
         setBriefApprovalStatus('draft');
+        setDeliveryReport(null);
+        setDeliveryError(null);
+        setDeliverableReviews({});
+        setQuestionReviews({});
+        setDodReviews({});
         setStageStatus('stage1_complete');
         // Clear any previous demo preview so live context never shows stale mock counts.
         setSourceAnalysis(null);
@@ -642,9 +1138,6 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         setLiveContext(null);
         setLiveDiscovery(null);
         setDiscoveryError(null);
-        setUserEdits({});
-        userEditsRef.current = {};
-        setDeepEditNotices([]);
         setStageStatus('idle');
         setSourceAnalysis(result);
         setBrief(structuredClone(result.brief));
@@ -707,19 +1200,12 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       setBriefEdits({});
       setRemovedBriefSections({});
       setBriefApprovalStatus('draft');
+      setDeliveryReport(null);
+      setDeliveryError(null);
+      setDeliverableReviews({});
+      setQuestionReviews({});
+      setDodReviews({});
       setStageStatus('stage2_complete');
-
-      // Preserve all user edits made while Stage 2 was running and surface non-destructive notices.
-      const editedKeys = Object.keys(userEditsRef.current);
-      if (editedKeys.length > 0) {
-        setDeepEditNotices(
-          editedKeys.map(
-            (key) => `Your edit to "${key}" was preserved while deep analysis completed.`,
-          ),
-        );
-      } else {
-        setDeepEditNotices([]);
-      }
     } catch (err) {
       if (controller.signal.aborted || activeRunIdRef.current !== runId) {
         return;
@@ -887,8 +1373,6 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     liveDiscovery,
     isDiscovering,
     discoveryError,
-    userEdits,
-    deepEditNotices,
     verificationReport: effectiveVerificationReport,
     isVerifying,
     verificationError,
@@ -916,6 +1400,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     setDependencyApproval,
     runRequirementPrioritisation,
     briefReport: effectiveBriefReport,
+    briefOrigin,
     isGeneratingBrief,
     briefError,
     briefEdits,
@@ -926,9 +1411,24 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     restoreBriefSection,
     toggleRemoveBriefSection,
     setBriefApprovalStatus,
-    updateUserEdit,
-    clearUserEdit,
-    dismissDeepEditNotices,
+    deliveryReport: effectiveDeliveryReport,
+    deliveryOrigin,
+    isGeneratingDelivery,
+    deliveryError,
+    deliverableReviews,
+    questionReviews,
+    dodReviews,
+    runGenerateProjectDelivery,
+    updateDeliverableReview,
+    updateQuestionReview,
+    updateDoDReview,
+    pipelineJob,
+    isRecoveredJob,
+    isPipelinePolling,
+    pipelineError,
+    runFullPipeline,
+    resumePipeline,
+    clearActiveAnalysis,
     sourceAnalysis,
     brief,
     deliverables,

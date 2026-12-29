@@ -473,7 +473,7 @@ describe('POST /api/requirement-discovery — integrity, validation & error hand
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...validBody, analysisMode: 'essential' }),
     });
-    expect(spy.mock.calls[0]?.[0].maxOutputTokens).toBe(4096);
+    expect(spy.mock.calls[0]?.[0].maxOutputTokens).toBe(8192);
     expect(spy.mock.calls[0]?.[0].systemInstruction).toContain('ESSENTIAL ANALYSIS MODE');
 
     await app.request('/api/requirement-discovery', {
@@ -481,7 +481,7 @@ describe('POST /api/requirement-discovery — integrity, validation & error hand
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...validBody, analysisMode: 'deep' }),
     });
-    expect(spy.mock.calls[1]?.[0].maxOutputTokens).toBe(6144);
+    expect(spy.mock.calls[1]?.[0].maxOutputTokens).toBe(12288);
     expect(spy.mock.calls[1]?.[0].systemInstruction).toContain('DEEP ANALYSIS MODE');
   });
 

@@ -9,7 +9,9 @@ import { DeliverablesPage } from '@/pages/DeliverablesPage';
 import { QuestionsPage } from '@/pages/QuestionsPage';
 import type { AnalysisService } from '@/services/analysis-service';
 import type { EvidenceVerificationClientService } from '@/services/evidence-verification-service';
+import type { PipelineClientService } from '@/services/pipeline-service';
 import type { ProjectBriefClientService } from '@/services/project-brief-service';
+import type { ProjectDeliveryClientService } from '@/services/project-delivery-service';
 import type { ProjectUnderstandingService } from '@/services/project-understanding-service';
 import type { RequirementDiscoveryService } from '@/services/requirement-discovery-service';
 import type { RequirementPrioritisationClientService } from '@/services/requirement-prioritisation-service';
@@ -22,6 +24,9 @@ export interface AppProps {
   refinementService?: RequirementRefinementClientService;
   prioritisationService?: RequirementPrioritisationClientService;
   briefService?: ProjectBriefClientService;
+  deliveryService?: ProjectDeliveryClientService;
+  pipelineService?: PipelineClientService;
+  pipelinePollIntervalMs?: number;
   analysisService?: AnalysisService;
 }
 
@@ -32,6 +37,9 @@ export function App({
   refinementService,
   prioritisationService,
   briefService,
+  deliveryService,
+  pipelineService,
+  pipelinePollIntervalMs,
   analysisService,
 }: AppProps) {
   const { health, recheck } = useBackendHealth();
@@ -42,10 +50,16 @@ export function App({
     refinementService,
     prioritisationService,
     briefService,
+    deliveryService,
+    pipelineService,
+    pipelinePollIntervalMs,
     mockService: analysisService,
   });
 
-  const hasAnalysis = workspace.liveContext !== null || workspace.sourceAnalysis !== null;
+  const hasAnalysis =
+    workspace.pipelineJob !== null ||
+    workspace.liveContext !== null ||
+    workspace.sourceAnalysis !== null;
   const modeBadge = workspace.sourceAnalysis !== null ? 'demo' : 'live';
 
   return (
@@ -66,7 +80,13 @@ export function App({
           isAnalyzing={workspace.isAnalyzing}
           analysisError={workspace.analysisError}
           onClearError={() => workspace.setAnalysisError(null)}
-          onSubmit={() => void workspace.runAnalysis()}
+          onSubmit={() =>
+            void (understandingService && !pipelineService
+              ? workspace.runAnalysis()
+              : workspace.runFullPipeline())
+          }
+          recoveredJobId={workspace.isRecoveredJob ? workspace.pipelineJob?.jobId ?? null : null}
+          onClearActiveAnalysis={workspace.clearActiveAnalysis}
           onPreviewDemo={() => void workspace.runDemoPreview()}
         />
       ) : null}
@@ -78,10 +98,6 @@ export function App({
           liveDiscovery={workspace.liveDiscovery}
           isDiscovering={workspace.isDiscovering}
           discoveryError={workspace.discoveryError}
-          userEdits={workspace.userEdits}
-          deepEditNotices={workspace.deepEditNotices}
-          onUpdateUserEdit={workspace.updateUserEdit}
-          onDismissDeepNotices={workspace.dismissDeepEditNotices}
           onRunDiscovery={() => void workspace.runRequirementDiscovery()}
           verificationReport={workspace.verificationReport}
           isVerifying={workspace.isVerifying}
@@ -109,6 +125,24 @@ export function App({
           onSetPriorityApproval={workspace.setPriorityApproval}
           onSetDependencyApproval={workspace.setDependencyApproval}
           onSetSequenceAccepted={workspace.setSequenceAccepted}
+          briefReport={workspace.briefReport}
+          deliveryReport={workspace.deliveryReport}
+          deliveryOrigin={workspace.deliveryOrigin}
+          isGeneratingDelivery={workspace.isGeneratingDelivery}
+          deliveryError={workspace.deliveryError}
+          deliverableReviews={workspace.deliverableReviews}
+          questionReviews={workspace.questionReviews}
+          dodReviews={workspace.dodReviews}
+          onRunDelivery={() => void workspace.runGenerateProjectDelivery()}
+          onUpdateDeliverableReview={workspace.updateDeliverableReview}
+          onUpdateQuestionReview={workspace.updateQuestionReview}
+          onUpdateDoDReview={workspace.updateDoDReview}
+          pipelineJob={workspace.pipelineJob}
+          isRecoveredJob={workspace.isRecoveredJob}
+          isPipelinePolling={workspace.isPipelinePolling}
+          pipelineError={workspace.pipelineError}
+          onResumePipeline={(fromPhase) => void workspace.resumePipeline(fromPhase)}
+          onClearActiveAnalysis={workspace.clearActiveAnalysis}
           analysis={workspace.sourceAnalysis}
           onNavigate={workspace.setActiveSection}
         />
@@ -122,6 +156,8 @@ export function App({
           refinementReport={workspace.refinementReport}
           prioritisationReport={workspace.prioritisationReport}
           briefReport={workspace.briefReport}
+          briefOrigin={workspace.briefOrigin}
+          hasActivePipelineJob={workspace.pipelineJob !== null}
           isGeneratingBrief={workspace.isGeneratingBrief}
           briefError={workspace.briefError}
           briefEdits={workspace.briefEdits}
@@ -142,6 +178,20 @@ export function App({
 
       {workspace.activeSection === 'deliverables' ? (
         <DeliverablesPage
+          liveContext={workspace.liveContext}
+          briefReport={workspace.briefReport}
+          deliveryReport={workspace.deliveryReport}
+          deliveryOrigin={workspace.deliveryOrigin}
+          hasActivePipelineJob={workspace.pipelineJob !== null}
+          isGeneratingDelivery={workspace.isGeneratingDelivery}
+          deliveryError={workspace.deliveryError}
+          deliverableReviews={workspace.deliverableReviews}
+          questionReviews={workspace.questionReviews}
+          dodReviews={workspace.dodReviews}
+          onRunDelivery={() => void workspace.runGenerateProjectDelivery()}
+          onUpdateDeliverableReview={workspace.updateDeliverableReview}
+          onUpdateQuestionReview={workspace.updateQuestionReview}
+          onUpdateDoDReview={workspace.updateDoDReview}
           analysis={workspace.sourceAnalysis}
           deliverables={workspace.deliverables}
           onToggle={workspace.toggleDeliverable}
@@ -154,6 +204,20 @@ export function App({
 
       {workspace.activeSection === 'questions' ? (
         <QuestionsPage
+          liveContext={workspace.liveContext}
+          briefReport={workspace.briefReport}
+          deliveryReport={workspace.deliveryReport}
+          deliveryOrigin={workspace.deliveryOrigin}
+          hasActivePipelineJob={workspace.pipelineJob !== null}
+          isGeneratingDelivery={workspace.isGeneratingDelivery}
+          deliveryError={workspace.deliveryError}
+          deliverableReviews={workspace.deliverableReviews}
+          questionReviews={workspace.questionReviews}
+          dodReviews={workspace.dodReviews}
+          onRunDelivery={() => void workspace.runGenerateProjectDelivery()}
+          onUpdateDeliverableReview={workspace.updateDeliverableReview}
+          onUpdateQuestionReview={workspace.updateQuestionReview}
+          onUpdateDoDReview={workspace.updateDoDReview}
           analysis={workspace.sourceAnalysis}
           questions={workspace.questions}
           onUpdate={workspace.updateQuestion}
@@ -165,6 +229,20 @@ export function App({
 
       {workspace.activeSection === 'dod' ? (
         <DefinitionOfDonePage
+          liveContext={workspace.liveContext}
+          briefReport={workspace.briefReport}
+          deliveryReport={workspace.deliveryReport}
+          deliveryOrigin={workspace.deliveryOrigin}
+          hasActivePipelineJob={workspace.pipelineJob !== null}
+          isGeneratingDelivery={workspace.isGeneratingDelivery}
+          deliveryError={workspace.deliveryError}
+          deliverableReviews={workspace.deliverableReviews}
+          questionReviews={workspace.questionReviews}
+          dodReviews={workspace.dodReviews}
+          onRunDelivery={() => void workspace.runGenerateProjectDelivery()}
+          onUpdateDeliverableReview={workspace.updateDeliverableReview}
+          onUpdateQuestionReview={workspace.updateQuestionReview}
+          onUpdateDoDReview={workspace.updateDoDReview}
           analysis={workspace.sourceAnalysis}
           items={workspace.definitionOfDone}
           onToggle={workspace.toggleDodItem}

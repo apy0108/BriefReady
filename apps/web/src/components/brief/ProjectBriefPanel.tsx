@@ -16,6 +16,8 @@ export interface ProjectBriefPanelProps {
   canGenerate: boolean;
   missingPrerequisites: string[];
   briefReport: StructuredProjectBrief | null;
+  resultOrigin?: 'pipeline' | 'manual' | null;
+  hasActivePipelineJob?: boolean;
   isGenerating: boolean;
   briefError: string | null;
   briefEdits: Record<string, BriefSectionEdit>;
@@ -472,6 +474,8 @@ export function ProjectBriefPanel({
   canGenerate,
   missingPrerequisites,
   briefReport,
+  resultOrigin = null,
+  hasActivePipelineJob = false,
   isGenerating,
   briefError,
   briefEdits,
@@ -629,6 +633,25 @@ export function ProjectBriefPanel({
 
       {briefReport ? (
         <div className="space-y-4">
+          {resultOrigin === 'manual' ? (
+            <div
+              role="note"
+              className="rounded-md border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900"
+            >
+              <strong>Generated manually in this session</strong> — not persisted to{' '}
+              {hasActivePipelineJob
+                ? 'the active pipeline job. Phase 8 progress reflects pipeline execution only.'
+                : 'a pipeline job.'}
+            </div>
+          ) : resultOrigin === 'pipeline' ? (
+            <div
+              role="note"
+              className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-900"
+            >
+              <strong>Persisted in pipeline job</strong> — generated and saved during pipeline
+              Phase 8 execution.
+            </div>
+          ) : null}
           {briefReport.isStale ? (
             <div
               role="alert"

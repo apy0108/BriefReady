@@ -8,4 +8,23 @@
     "ENVIRONMENT": "development",
     "ALLOWED_ORIGINS": "http://localhost:5173",
   },
+  // Durable orchestration (Cloudflare Workflows — no 30s waitUntil limit)
+  "workflows": [
+    {
+      "name": "briefready-pipeline",
+      "binding": "PIPELINE_WORKFLOW",
+      "class_name": "BriefReadyPipelineWorkflow",
+    },
+  ],
+  // Local-only D1 database binding for integration testing (DO NOT DEPLOY with placeholder ID).
+  // Before production deploy: run `wrangler d1 create briefready-pipeline`, replace database_id,
+  // and run `wrangler d1 migrations apply briefready-pipeline --remote`.
+  "d1_databases": [
+    {
+      "binding": "PIPELINE_DB",
+      "database_name": "briefready-pipeline",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations",
+    },
+  ],
 }

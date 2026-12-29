@@ -52,19 +52,53 @@ export class ProjectBriefService {
   ): Promise<StructuredProjectBrief> {
     const requestId = options?.requestId ?? 'unknown';
     const prompt = buildProjectBriefPrompt(input);
+    const maxOutputTokens =
+      input.analysisMode === 'deep'
+        ? DEFAULT_PROJECT_BRIEF_DEEP_MAX_TOKENS
+        : DEFAULT_PROJECT_BRIEF_ESSENTIAL_MAX_TOKENS;
+    const requestStartedAt = new Date().toISOString();
     const startedAt = Date.now();
+    console.info(
+      JSON.stringify({
+        requestId,
+        phase: 'phase8_brief',
+        stage: 'project_brief_start',
+        provider: this.llmProvider.name,
+        model: this.llmProvider.model,
+        requestStartedAt,
+        analysisMode: input.analysisMode,
+        promptChars: prompt.systemInstruction.length + prompt.userContent.length,
+        maxOutputTokens,
+      }),
+    );
 
-    const llmResult = await this.llmProvider.generateStructuredJson({
-      requestId,
-      systemInstruction: prompt.systemInstruction,
-      userContent: prompt.userContent,
-      jsonSchema: PROJECT_BRIEF_JSON_SCHEMA,
-      temperature: 0.2,
-      maxOutputTokens:
-        input.analysisMode === 'deep'
-          ? DEFAULT_PROJECT_BRIEF_DEEP_MAX_TOKENS
-          : DEFAULT_PROJECT_BRIEF_ESSENTIAL_MAX_TOKENS,
-    });
+    let llmResult;
+    try {
+      llmResult = await this.llmProvider.generateStructuredJson({
+        requestId,
+        systemInstruction: prompt.systemInstruction,
+        userContent: prompt.userContent,
+        jsonSchema: PROJECT_BRIEF_JSON_SCHEMA,
+        temperature: 0.2,
+        maxOutputTokens,
+      });
+    } catch (err) {
+      console.warn(
+        JSON.stringify({
+          requestId,
+          phase: 'phase8_brief',
+          stage: 'project_brief_provider_error',
+          provider: this.llmProvider.name,
+          model: this.llmProvider.model,
+          requestStartedAt,
+          completedAt: new Date().toISOString(),
+          httpStatus: err instanceof LLMProviderError ? err.statusCode : null,
+          errorCategory: err instanceof LLMProviderError ? err.code : 'UNKNOWN_ERROR',
+          durationMs: Date.now() - startedAt,
+        }),
+      );
+      throw err;
+    }
 
     const parsedJson = parseJsonSafely(llmResult.rawText);
     const validated = rawProjectBriefOutputSchema.safeParse(parsedJson);
